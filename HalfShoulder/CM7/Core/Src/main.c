@@ -20,12 +20,12 @@
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
-#include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Received_values_parser.h"
+#include "usart.h"
 #include "UART_service.h"
 #include <stdlib.h>
 /* USER CODE END Includes */
@@ -150,9 +150,9 @@ Error_Handler();
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  //MX_USART3_UART_Init(); // ТЕСТ. Просто вывод в лог (UART) для контроля
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
+  //MX_USART3_UART_Init(); // Используется для тестов
   Init_parser_mechanisms();
   //uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
   /* USER CODE END 2 */
@@ -166,16 +166,14 @@ Error_Handler();
 	  M7_Process_Shared_Data();	// Занимает около 1 мкСек
 	  TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
 
-	  // Вывод в лог (UART) для контроля
-	  //M7_Log_Channel_Data(c_channel, meas_cells[c_channel]); // ТЕСТ. Просто вывод в лог (UART) для контроля
-	  //c_channel = (c_channel + 1) & 0x0FU; // ТЕСТ. Просто вывод в лог (UART) для контроля
+//	  // Вывод в лог (UART) для контроля
+//	  M7_Log_Channel_Data(c_channel, meas_cells[c_channel]); // ТЕСТ. Просто вывод в лог (UART) для контроля
+//	  c_channel = (c_channel + 1) & 0x0FU; // ТЕСТ. Просто вывод в лог (UART) для контроля
+//	  HAL_Delay(100); //Это нужно только для UART
 
-  	  //M7_Sort_FastCells(sort_cells);	// Это не нужно. Теперь сортируется в N6
+//	  M7_Sort_FastCells(sort_cells);	// Это не нужно. Теперь сортируется в N6
 
 	  M7_SPI2_Master_Send_Packet();
-
-
-	  //HAL_Delay(100); //Это нужно только для UART
 	  delay_us_test(7);	// 10 даёт около 100 uS
     /* USER CODE END WHILE */
 

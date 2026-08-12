@@ -20,11 +20,11 @@
 #include "main.h"
 #include "tim.h"
 #include "gpio.h"
-#include <string.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "dma.h"
+#include <string.h>
 #include "UT_data_grabber.h"
 /* USER CODE END Includes */
 
@@ -96,11 +96,11 @@ int main(void)
 //
 //	// --- Для таймеров шины APB2 (Регистр APB2FZ) ---
 //	DBGMCU->APB2FZ1  |= DBGMCU_APB2FZ1_DBG_TIM8;  // Заморозка TIM8
+	HAL_Delay(1000);
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
-	HAL_Delay(1000);
-	MPU_Config();
+  MPU_Config();
 
 /* USER CODE BEGIN Boot_Mode_Sequence_1 */
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
@@ -125,6 +125,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+
   /* Configure the system clock */
   SystemCoreClockUpdate();
   /* USER CODE END Init */
