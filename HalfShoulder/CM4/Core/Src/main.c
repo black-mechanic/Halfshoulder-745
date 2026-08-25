@@ -19,7 +19,6 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "tim.h"
-#include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -135,16 +134,15 @@ int main(void)
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
-  MX_GPIO_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_TIM5_Init();
   MX_TIM8_Init();
   /* USER CODE BEGIN 2 */
-  if(SystemCoreClock == 200000000){
-	  HAL_GPIO_WritePin(TLed_Green_GPIO_Port, TLed_Green_Pin, GPIO_PIN_SET);
-  }
+//  if(SystemCoreClock == 200000000){
+//	  HAL_GPIO_WritePin(TLed_Green_GPIO_Port, TLed_Green_Pin, GPIO_PIN_SET);
+//  }
   UT_DataGrabber_Init();
 
   /* USER CODE END 2 */
@@ -192,9 +190,9 @@ int main(void)
 	uint32_t* raw_data_ptr = (cr & DMA_SxCR_CT) ? fast_buf0_ptr[ch_idx] : fast_buf1_ptr[ch_idx];
 
 // 5. Обработка данных
-	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+	//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
 	UT_Process_PW_Data(raw_data_ptr, ch_idx);
-	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+	//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
 	ch_idx = (ch_idx + 1) & 0x0FU;
 
     /* USER CODE END WHILE */

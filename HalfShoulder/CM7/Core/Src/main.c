@@ -152,9 +152,10 @@ Error_Handler();
   MX_DMA_Init();
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
-  //MX_USART3_UART_Init(); // Используется для тестов
+  MX_USART3_UART_Init(); // Используется для тестов
   Init_parser_mechanisms();
-  //uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
+  uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
+  uint32_t c_counter = 0;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -167,14 +168,24 @@ Error_Handler();
 	  TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
 
 //	  // Вывод в лог (UART) для контроля
-//	  M7_Log_Channel_Data(c_channel, meas_cells[c_channel]); // ТЕСТ. Просто вывод в лог (UART) для контроля
-//	  c_channel = (c_channel + 1) & 0x0FU; // ТЕСТ. Просто вывод в лог (UART) для контроля
-//	  HAL_Delay(100); //Это нужно только для UART
+	  if(c_counter > 4){
+		  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+		  Logout_Channels_Data(meas_cells);
+		  c_counter = 0;
+		  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+	  }else{
+		  c_counter++;
+	  }
+
+// Медленный тестовый вывод данных поканально. Удобен наличием форматирования, но исключает реальную работу установки
+//		M7_Log_Channel_Data(c_channel, meas_cells[c_channel]);	// ТЕСТ. Просто вывод в лог (UART) для контроля
+//		c_channel = (c_channel + 1) & 0x0FU; 					// ТЕСТ. Просто вывод в лог (UART) для контроля
+//	  	HAL_Delay(100);											// ТЕСТ. Это нужно только для UART
 
 //	  M7_Sort_FastCells(sort_cells);	// Это не нужно. Теперь сортируется в N6
 
 	  M7_SPI2_Master_Send_Packet();
-	  delay_us_test(7);	// 10 даёт около 100 uS
+	  delay_us_test(7);	// сейчас даёт около 35 uS
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

@@ -59,6 +59,8 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define TLed_Red_Pin GPIO_PIN_5
 #define TLed_Red_GPIO_Port GPIOB
+#define TLed_Green_Pin GPIO_PIN_6
+#define TLed_Green_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
