@@ -18,8 +18,8 @@ __attribute__((section(".RAM_D2_DMA"))) volatile CellState_t meas_cells[16] = {0
 
 // Это область специально организованная так чтобы использовать эти переменные из обоих ядер
 // Никакие режимы компиляции не ломают их адресное расположение
-__attribute__((section(".shared.channel"), aligned(4))) volatile shared_val_t shared_channel;
 __attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
+__attribute__((section(".shared.flags"), aligned(4))) volatile uint8_t channel_ready[16];
 
 uint8_t channel_processed_mask;
 uint32_t current_m7_ch = 0;
@@ -54,24 +54,16 @@ void Init_parser_mechanisms(void)
 __attribute__((section(".RamFunc"), noinline))
 void M7_Process_Shared_Data(void)
 {
-	for(uint32_t channel_in_batch = 0; channel_in_batch < 8; channel_in_batch++)
+	// Вместо сложного "угадывания" позиции M4, линейно проверяем флаги готовности
+	for(uint32_t safe_ch = 0; safe_ch < 16; safe_ch++)
 	{
-
-		// Читаем, где сейчас находится ядро M4
-		uint32_t current_m4_ch = shared_channel;
-
-		uint32_t safe_ch = 0;
-		if(current_m7_ch == current_m4_ch || current_m7_ch == (current_m4_ch+1)){
-			current_m7_ch = (current_m7_ch + 1U) & 0x0FU;
-			continue;
-		}else{
-			safe_ch = current_m7_ch;
-			current_m7_ch = (current_m7_ch + 1U) & 0x0FU;
-		}
-
-		// Начинаем работу с безопасными данными канала safe_ch
-		// Вычисляем прямую позицию пачки из 24 элементов в SRAM4
-		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3); // 24 * safe_ch
+	// Проверяем, отдало ли ядро M4 нам этот канал
+		if (channel_ready[safe_ch] == 0) {
+			continue; // Данные еще не готовы или уже обработаны
+	    }
+		__DMB();
+		// Вычисляем позицию пачки в SRAM4
+		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3);
 		volatile uint32_t* data_ptr = &shared_chain[src_idx];
 
 		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Тест на постоянную сумму) ---
@@ -92,6 +84,8 @@ void M7_Process_Shared_Data(void)
 		// Branchless трюк: вычитаем 2156, результат должен быть <= 88
 		if ((uint32_t)(total_sum - 2156U) > 88U) {
 			// Пачка битая или данные еще не обновились. Выходим.
+			// Если сумма не сошлась, сбрасываем флаг, чтобы не залипнуть, и уходим
+			channel_ready[safe_ch] = 0;
 			return;
 		}
 
@@ -128,7 +122,10 @@ void M7_Process_Shared_Data(void)
 		meas_cells[safe_ch].Udc = byte0;
 		meas_cells[safe_ch].AI_1 = byte1;
 		meas_cells[safe_ch].Temp = byte2;
-		//meas_cells[safe_ch].Indx = (uint8_t)safe_ch;
+		// [КРИТИЧНО]: Сбрасываем флаг готовности.
+		// Теперь М4 знает, что М7 забрал данные, и канал можно писать по новой.
+		channel_ready[safe_ch] = 0;
+		__DSB();
 	}
 
 }

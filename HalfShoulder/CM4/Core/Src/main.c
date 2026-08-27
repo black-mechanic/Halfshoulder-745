@@ -19,7 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "tim.h"
-
+#include "gpio.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "dma.h"
@@ -134,6 +134,7 @@ int main(void)
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
+  MX_GPIO_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
@@ -160,45 +161,42 @@ int main(void)
 	uint32_t stream_num   = fast_stream_num[ch_idx];
 	uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
 
-// 1. Безопасное чтение регистра флагов (теперь без структур и указателей на указатели)
+// Безопасное чтение регистра флагов (теперь без структур и указателей на указатели)
 	uint32_t isr_value = (stream_num < 4U) ? dma_base->LISR : dma_base->HISR;
 
 // Если флаг TC не взведен, сразу идем дальше
 	if ((isr_value & tc_mask) == 0)
 	{
 		missed_requests_counter[ch_idx]++;
-		if(missed_requests_counter[ch_idx] > 256){
-			__NOP();	// Принять решение об аварии
+		if(missed_requests_counter[ch_idx] > 1024){	// За 1024 цикла while не было ни одного обращения к каналу
+			__NOP();	// Принять решение об аварии или что-то ещё
 		}
 		ch_idx = (ch_idx + 1) & 0x0FU;
-		continue;
+		continue;	// в текущем канале нет взведёных флагов - значит нет принятых данных
 	}
-
+// Есть данные в текущем канале
 	missed_requests_counter[ch_idx] = 0;
-// 2. Читаем регистр конфигурации стрима напрямую
+// Читаем регистр конфигурации стрима напрямую
 	DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
 	uint32_t cr = stream->CR;
 
-// 3. Быстрый и легальный сброс флага TC в железе
+// Высокоскоростной выбор готового буфера (Branchless)
+	uint32_t* raw_data_ptr = (cr & DMA_SxCR_CT) ? fast_buf0_ptr[ch_idx] : fast_buf1_ptr[ch_idx];
+// Быстрый и легальный сброс флага TC в железе
 	if (stream_num < 4U) {
 		dma_base->LIFCR = tc_mask;
 	} else {
 		dma_base->HIFCR = tc_mask;
 	}
+	__DSB(); // Гарантируем завершение операции записи на шине периферии
 
-// 4. Высокоскоростной выбор готового буфера (Branchless)
-	uint32_t* raw_data_ptr = (cr & DMA_SxCR_CT) ? fast_buf0_ptr[ch_idx] : fast_buf1_ptr[ch_idx];
-
-// 5. Обработка данных
-	//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+// Обработка данных
 	UT_Process_PW_Data(raw_data_ptr, ch_idx);
-	//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
 	ch_idx = (ch_idx + 1) & 0x0FU;
-
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
   }
+    /* USER CODE END WHILE */
+  /* USER CODE BEGIN 3 */
+
   /* USER CODE END 3 */
 }
 

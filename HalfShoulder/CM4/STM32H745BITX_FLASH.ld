@@ -192,15 +192,13 @@ SECTIONS
   } >RAM_DMA
   
  /* USER CODE BEGIN SECTIONS */
-  .shared_section (NOLOAD):
+.shared_section (NOLOAD):
   {
+    . = ALIGN(4); 
+    KEEP(*(.shared.chain))  /* Эта переменная ВСЕГДА займет самый первый адрес банка (0x38000000) */
     . = ALIGN(4);
-     /* 1. Эта переменная ВСЕГДА займет самый первый адрес банка (0x38000000) */
-    KEEP(*(.shared.channel))
+    KEEP(*(.shared.flags))  /* Эта переменная ВСЕГДА ляжет строго следом за первой  */
     . = ALIGN(4);
-    /* 2. Эта переменная ВСЕГДА ляжет строго следом за первой (0x38000004) */
-    KEEP(*(.shared.chain))
-    . = ALIGN(4);
-  } > SHARED_RAM   
+  } > SHARED_RAM  
 /* USER CODE END SECTIONS */
 }

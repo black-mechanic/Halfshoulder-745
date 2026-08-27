@@ -154,7 +154,7 @@ Error_Handler();
   /* USER CODE BEGIN 2 */
   MX_USART3_UART_Init(); // Используется для тестов
   Init_parser_mechanisms();
-  uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
+//  uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
   uint32_t c_counter = 0;
   /* USER CODE END 2 */
 

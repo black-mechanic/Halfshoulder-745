@@ -15,8 +15,9 @@ __attribute__((section(".RAM_DMA"))) uint32_t dma_buffer0[TOTAL_BUFF_SIZE];
 __attribute__((section(".RAM_DMA"))) uint32_t dma_buffer1[TOTAL_BUFF_SIZE];
 
 // Готовим цепь - это буфер в разделяемой с M7 памяти с готовыми напряжениями, токами и температурами.
-__attribute__((section(".shared.channel"), aligned(4))) volatile shared_val_t shared_channel;
 __attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
+// 0 - пусто/свободно для M4, 1 - записано ядром M4 (готово для M7)
+__attribute__((section(".shared.flags"), aligned(4))) volatile uint8_t channel_ready[16] = {0};
 
 uint32_t Error_DMA_HandleTypeDef = 0;
 uint32_t Error_HAL_TIM_IC_Start_DMA = 0;
@@ -71,7 +72,10 @@ void UT_DataGrabber_Init(void)
 // Буферов 2 для избегания Race condition
     memset(dma_buffer0, 0, sizeof(dma_buffer0));
     memset(dma_buffer1, 0, sizeof(dma_buffer1));
-    shared_channel = 0xAA;
+    for (size_t i = 0; i < sizeof(channel_ready); i++) {
+        channel_ready[i] = 0;
+    }
+
 // Один элегантный цикл по карте каналов
     for (int ch_idx = 0; ch_idx < TOTAL_CHANNELS; ch_idx++)
     {
@@ -141,45 +145,52 @@ __attribute__((section(".RamFunc"), noinline))
 // Здесь содержимое buff(импульсы) будет перекодировано(в U, I и T) и записано в соответствующую ячейку
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
-	shared_channel = channel;	// Индикатор обрабатываемого канала для M7.
+	if (channel_ready[channel] == 0)
+	{
 // Смещение в SRAM4 считаем одной операцией сдвига (24 * channel == (channel * 16) + (channel * 8))
-    uint32_t share_data_ptr = (channel << 4) + (channel << 3);
+		uint32_t share_data_ptr = (channel << 4) + (channel << 3);
 
 // Загружаем первый элемент в регистр один раз перед циклом
-    uint32_t curr_val = *buff;
-//    uint32_t quants[60] = {0};	// Тестовый массив для проверки захваченного
-    for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
-    {
-	   uint32_t next_val = buff[i + 1];	// Из-за этого DMA_RAW_BUF_SIZE - 1
-	   uint32_t pause_val = next_val - curr_val;
-	   curr_val = next_val; // Переносим значение для следующего шага в регистре (минус одно чтение RAM)
-//	   quants[i] = pause_val;
+		uint32_t curr_val = *buff;
+		volatile uint32_t quants[60] = {0};	// Тестовый массив для проверки захваченного
+		for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+		{
+		   uint32_t next_val = buff[i + 1];	// Из-за этого DMA_RAW_BUF_SIZE - 1
+		   uint32_t pause_val = next_val - curr_val;
+		   curr_val = next_val; // Переносим значение для следующего шага в регистре (минус одно чтение RAM)
+		   //quants[i] = pause_val;
 // Branchless проверка диапазона 601...799 (одно сравнение вместо &&)
-	   if ((uint32_t)(pause_val - 601U) < 199U)
-	   {
+		   if ((uint32_t)(pause_val - 601U) < 199U)
+		   {
 // Сдвигаем указатель на точку сразу ПОСЛЕ паузы
-		  uint32_t* data_ptr = &buff[i + 1];
-		  uint32_t val_a = *data_ptr;
+			  uint32_t* data_ptr = &buff[i + 1];
+			  uint32_t val_a = *data_ptr;
 
 // Развертывание цикла копирования (Loop Unrolling) для устранения счетчика цикла
 // Cortex-M4 выполнит это через эффективные инструкции LDM/STM (Load/Store Multiple)
-		   #define COPY_STEP(idx) \
-			   uint32_t val_b##idx = data_ptr[idx + 1]; \
-			   shared_chain[share_data_ptr + idx] = val_b##idx - val_a; \
-			   val_a = val_b##idx;
+#define COPY_STEP(idx) \
+	   uint32_t val_b##idx = data_ptr[idx + 1]; \
+	   quants[idx] = val_b##idx - val_a; \
+	   shared_chain[share_data_ptr + idx] = quants[idx]; \
+	   val_a = val_b##idx;
 
-		   COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
-		   COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
-		   COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
-		   COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
-		   COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
-		   COPY_STEP(20) COPY_STEP(21) COPY_STEP(22)
+			   COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
+			   COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
+			   COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
+			   COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
+			   COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
+			   COPY_STEP(20) COPY_STEP(21) COPY_STEP(22)
 
-		   #undef COPY_STEP
+#undef COPY_STEP
+
+			   __DSB(); // Гарантируем завершение всех транзакций записи на шине
+			   channel_ready[channel] = 1; // Вывешиваем флаг готовности для М7
+			   __DSB();
+		   }
+
 		   break;
 	   }
    }
-    __NOP();
 }
 #pragma GCC pop_options
 
