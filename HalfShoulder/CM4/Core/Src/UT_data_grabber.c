@@ -57,13 +57,11 @@ IRQn_Type Get_DMA_IRQn(DMA_Stream_TypeDef* stream)
 {
     if (stream >= DMA1_Stream0 && stream <= DMA1_Stream7) {
         return (IRQn_Type)((uint32_t)DMA1_Stream0_IRQn + ((uint32_t)stream - (uint32_t)DMA1_Stream0) / ((uint32_t)DMA1_Stream1 - (uint32_t)DMA1_Stream0));
-    }
-    #if defined(DMA2)
-    if (stream >= DMA2_Stream0 && stream <= DMA2_Stream7) {
+    }else if (stream >= DMA2_Stream0 && stream <= DMA2_Stream7) {
         return (IRQn_Type)((uint32_t)DMA2_Stream0_IRQn + ((uint32_t)stream - (uint32_t)DMA2_Stream0) / ((uint32_t)DMA2_Stream1 - (uint32_t)DMA2_Stream0));
+    }else {
+    	return (IRQn_Type)0; // Ошибка, неверный стрим
     }
-    #endif
-    return (IRQn_Type)0; // Ошибка, неверный стрим
 }
 
 void UT_DataGrabber_Init(void)
@@ -145,52 +143,60 @@ __attribute__((section(".RamFunc"), noinline))
 // Здесь содержимое buff(импульсы) будет перекодировано(в U, I и T) и записано в соответствующую ячейку
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
-	if (channel_ready[channel] == 0)
-	{
-// Смещение в SRAM4 считаем одной операцией сдвига (24 * channel == (channel * 16) + (channel * 8))
-		uint32_t share_data_ptr = (channel << 4) + (channel << 3);
+    shared_channel = channel; // Индикатор для M7
 
-// Загружаем первый элемент в регистр один раз перед циклом
-		uint32_t curr_val = *buff;
-		volatile uint32_t quants[60] = {0};	// Тестовый массив для проверки захваченного
-		for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
-		{
-		   uint32_t next_val = buff[i + 1];	// Из-за этого DMA_RAW_BUF_SIZE - 1
-		   uint32_t pause_val = next_val - curr_val;
-		   curr_val = next_val; // Переносим значение для следующего шага в регистре (минус одно чтение RAM)
-		   //quants[i] = pause_val;
-// Branchless проверка диапазона 601...799 (одно сравнение вместо &&)
-		   if ((uint32_t)(pause_val - 601U) < 199U)
-		   {
-// Сдвигаем указатель на точку сразу ПОСЛЕ паузы
-			  uint32_t* data_ptr = &buff[i + 1];
-			  uint32_t val_a = *data_ptr;
+    // Смещение в SRAM4 (24 * channel)
+    uint32_t share_data_ptr = (channel << 4) + (channel << 3);
 
-// Развертывание цикла копирования (Loop Unrolling) для устранения счетчика цикла
-// Cortex-M4 выполнит это через эффективные инструкции LDM/STM (Load/Store Multiple)
-#define COPY_STEP(idx) \
-	   uint32_t val_b##idx = data_ptr[idx + 1]; \
-	   quants[idx] = val_b##idx - val_a; \
-	   shared_chain[share_data_ptr + idx] = quants[idx]; \
-	   val_a = val_b##idx;
+    uint32_t curr_val = *buff;
 
-			   COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
-			   COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
-			   COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
-			   COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
-			   COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
-			   COPY_STEP(20) COPY_STEP(21) COPY_STEP(22)
+    // Сканируем буфер в поисках паузы
+    for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+    {
+        uint32_t next_val = buff[i + 1];
+        uint32_t pause_val = next_val - curr_val;
+        curr_val = next_val;
 
-#undef COPY_STEP
+        // Branchless проверка диапазона паузы 601...799
+        if ((uint32_t)(pause_val - 601U) < 199U)
+        {
+            // ЗАЩИТА ОТ ВЫХОДА ЗА ГРАНИЦЫ БУФЕРА:
+            // Нам нужно прочитать еще строго 24 элемента после индекса i.
+            // Если до конца текущего DMA-буфера осталось меньше 24 элементов,
+            // значит, остаток пачки импульсов уже перелетел в следующий буфер (dma_buffer1)!
+            if (i + 24 >= DMA_RAW_BUF_SIZE)
+            {
+                // Данные разорваны между буферами. Чтобы не читать мусор соседнего канала,
+                // мы аварийно выходим. Осциллограф нарисует NaN (пропуск), что полностью легально.
+                break;
+            }
 
-			   __DSB(); // Гарантируем завершение всех транзакций записи на шине
-			   channel_ready[channel] = 1; // Вывешиваем флаг готовности для М7
-			   __DSB();
-		   }
+            // Точка старта сразу ПОСЛЕ паузы
+            uint32_t* data_ptr = &buff[i + 1];
+            uint32_t val_a = *data_ptr;
 
-		   break;
-	   }
-   }
+            // Нам нужно получить ровно 24 разности (12 импульсов: фронты + спады)
+            // Разворачиваем цикл через явный инкремент указателя.
+            // Благодаря этому GCC скомпилирует данный блок в каскад инструкций LDR/STR,
+            // работающих со скоростью кэша процессора.
+
+            #define COPY_STEP(idx) \
+                uint32_t val_b##idx = *(++data_ptr); \
+                shared_chain[share_data_ptr + idx] = val_b##idx - val_a; \
+                val_a = val_b##idx;
+
+            // Ровно 24 шага (от 0 до 23) для фиксации всех 12 импульсов пачки
+            COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
+            COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
+            COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
+            COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
+            COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
+            COPY_STEP(20) COPY_STEP(21) COPY_STEP(22) COPY_STEP(23) // Добавлен 24-й элемент!
+
+            #undef COPY_STEP
+            break; // Пачка обработана, выходим из поиска
+        }
+    }
 }
 #pragma GCC pop_options
 
