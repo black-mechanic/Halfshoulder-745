@@ -137,16 +137,17 @@ void UT_DataGrabber_Init(void)
 }
 
 #pragma GCC push_options
-#pragma GCC optimize ("O2")
-//// Атрибут noinline гарантирует, что компилятор не "встроит" её тело обратно в обычную main
+#pragma GCC optimize ("O3")
+
 __attribute__((section(".RamFunc"), noinline))
-// Здесь содержимое buff(импульсы) будет перекодировано(в U, I и T) и записано в соответствующую ячейку
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
-    shared_channel = channel; // Индикатор для M7
-
-    // Смещение в SRAM4 (24 * channel)
+    // 1. Смещение в SRAM4 (24 * channel)
     uint32_t share_data_ptr = (channel << 4) + (channel << 3);
+
+    // 2. Если М7 еще не успел забрать предыдущий пакет этого канала,
+    // а М4 уже принес новый — мы просто ПЕРЕЗАПИСЫВАЕМ данные сверху (ведь нам важна свежесть).
+    // Никаких блокировок делать не нужно.
 
     uint32_t curr_val = *buff;
 
@@ -160,40 +161,35 @@ void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
         // Branchless проверка диапазона паузы 601...799
         if ((uint32_t)(pause_val - 601U) < 199U)
         {
-            // ЗАЩИТА ОТ ВЫХОДА ЗА ГРАНИЦЫ БУФЕРА:
-            // Нам нужно прочитать еще строго 24 элемента после индекса i.
-            // Если до конца текущего DMA-буфера осталось меньше 24 элементов,
-            // значит, остаток пачки импульсов уже перелетел в следующий буфер (dma_buffer1)!
+            // ЗАЩИТА ОТ ВЫХОДА ЗА ГРАНИЦЫ: Если пачка импульсов разорвана между DMA-буферами
             if (i + 24 >= DMA_RAW_BUF_SIZE)
             {
-                // Данные разорваны между буферами. Чтобы не читать мусор соседнего канала,
-                // мы аварийно выходим. Осциллограф нарисует NaN (пропуск), что полностью легально.
-                break;
+                break; // Выходим без взвода флага ready. М7 этот полупустой пакет не увидит.
             }
 
-            // Точка старта сразу ПОСЛЕ паузы
+            // Указатель на точку старта сразу ПОСЛЕ паузы
             uint32_t* data_ptr = &buff[i + 1];
             uint32_t val_a = *data_ptr;
 
-            // Нам нужно получить ровно 24 разности (12 импульсов: фронты + спады)
-            // Разворачиваем цикл через явный инкремент указателя.
-            // Благодаря этому GCC скомпилирует данный блок в каскад инструкций LDR/STR,
-            // работающих со скоростью кэша процессора.
-
+            // Разворачиваем цикл на 24 шага через инкремент указателя *(++data_ptr)
             #define COPY_STEP(idx) \
                 uint32_t val_b##idx = *(++data_ptr); \
                 shared_chain[share_data_ptr + idx] = val_b##idx - val_a; \
                 val_a = val_b##idx;
 
-            // Ровно 24 шага (от 0 до 23) для фиксации всех 12 импульсов пачки
             COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
             COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
             COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
             COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
             COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
-            COPY_STEP(20) COPY_STEP(21) COPY_STEP(22) COPY_STEP(23) // Добавлен 24-й элемент!
+            COPY_STEP(20) COPY_STEP(21) COPY_STEP(22) COPY_STEP(23)
 
             #undef COPY_STEP
+
+            // 3. ФИНАЛЬНЫЙ АККОРД: Данные полностью и атомарно лежат в SRAM4.
+            // Только теперь выставляем флаг готовности для ядра M7.
+            channel_ready[channel] = 1;
+
             break; // Пачка обработана, выходим из поиска
         }
     }

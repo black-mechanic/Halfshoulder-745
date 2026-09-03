@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "crc.h"
 #include "dma.h"
 #include "spi.h"
 #include "gpio.h"
@@ -151,6 +152,7 @@ Error_Handler();
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_SPI2_Init();
+  MX_CRC_Init();
   /* USER CODE BEGIN 2 */
   MX_USART3_UART_Init(); // Используется для тестов
   Init_parser_mechanisms();

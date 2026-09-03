@@ -20,6 +20,7 @@
 #include "main.h"
 #include "tim.h"
 #include "gpio.h"
+
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "dma.h"
@@ -141,9 +142,7 @@ int main(void)
   MX_TIM5_Init();
   MX_TIM8_Init();
   /* USER CODE BEGIN 2 */
-//  if(SystemCoreClock == 200000000){
-//	  HAL_GPIO_WritePin(TLed_Green_GPIO_Port, TLed_Green_Pin, GPIO_PIN_SET);
-//  }
+
   UT_DataGrabber_Init();
 
   /* USER CODE END 2 */
@@ -154,48 +153,101 @@ int main(void)
   uint32_t missed_requests_counter[16] = {0};
   memset(missed_requests_counter, 0, sizeof(missed_requests_counter));
   uint32_t ch_idx = 0;
+
+
+  // Массив флагов: какой буфер на каждом канале был УСПЕШНО обработан последним.
+  // Инициализируем значением 2 (это значит "еще ничего не обрабатывали",
+  // чтобы автомат корректно подхватил любое начальное состояние DMA).
+  uint8_t last_processed_buf[16] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+
+
   while (1)
   {
-// Извлекаем базовые параметры из выровненных массивов
-	DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
-	uint32_t stream_num   = fast_stream_num[ch_idx];
-	uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
+      volatile DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
 
-// Безопасное чтение регистра флагов (теперь без структур и указателей на указатели)
-	uint32_t isr_value = (stream_num < 4U) ? dma_base->LISR : dma_base->HISR;
+      // СНАПШОТ 1: Читаем аппаратные регистры в локальные переменные за один миг
+      uint32_t cr_before  = stream->CR;
+      uint32_t ndtr_before = stream->NDTR; // Сколько ОСТАЛОСЬ записать в текущий буфер (от 52 до 1) [RM0399]
+      uint32_t ct_before   = (cr_before & DMA_SxCR_CT) ? 1U : 0U; // Куда DMA пишет СЕЙЧАС (0 или 1) [RM0399]
 
-// Если флаг TC не взведен, сразу идем дальше
-	if ((isr_value & tc_mask) == 0)
-	{
-		missed_requests_counter[ch_idx]++;
-		if(missed_requests_counter[ch_idx] > 1024){	// За 1024 цикла while не было ни одного обращения к каналу
-			__NOP();	// Принять решение об аварии или что-то ещё
-		}
-		ch_idx = (ch_idx + 1) & 0x0FU;
-		continue;	// в текущем канале нет взведёных флагов - значит нет принятых данных
-	}
-// Есть данные в текущем канале
-	missed_requests_counter[ch_idx] = 0;
-// Читаем регистр конфигурации стрима напрямую
-	DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
-	uint32_t cr = stream->CR;
+      // Логика определения готовности:
+      // Если DMA сейчас пишет в Буфер 1 (ct_before == 1), значит Буфер 0 уже гарантированно ЗАПОЛНЕН.
+      // Мы имеем право его обработать, ТОЛЬКО если мы не обрабатывали его на прошлом шаге (last_processed_buf != 0).
+      if (ct_before == 1U && last_processed_buf[ch_idx] != 0)
+      {
+          // ПРЕДОХРАНИТЕЛЬ: Проверяем, сколько времени у нас осталось.
+          // DMA пишет в Буфер 1. Если ndtr_before > 15 (из 52), значит DMA только начал
+          // заполнять Буфер 1, и у нас есть куча времени (минимум 20-25 мкс), чтобы безопасно прочитать Буфер 0.
+          // Если ndtr_before <= 15, мы критически опоздали! DMA уже у конца Буфера 1,
+          // и сейчас переключится обратно на Буфер 0. Читать Буфер 0 СМЕРТЕЛЬНО ОПАСНО (будет коллизия).
+          if (ndtr_before > 15U)
+          {
+              // Легально чистим регистр флагов (сбрасываем TC, чтобы он не копился)
+              DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
+              uint32_t stream_num   = fast_stream_num[ch_idx];
+              uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
+              if (stream_num < 4U) dma_base->LIFCR = tc_mask; else dma_base->HIFCR = tc_mask;
 
-// Высокоскоростной выбор готового буфера (Branchless)
-	uint32_t* raw_data_ptr = (cr & DMA_SxCR_CT) ? fast_buf0_ptr[ch_idx] : fast_buf1_ptr[ch_idx];
-// Быстрый и легальный сброс флага TC в железе
-	if (stream_num < 4U) {
-		dma_base->LIFCR = tc_mask;
-	} else {
-		dma_base->HIFCR = tc_mask;
-	}
-	__DSB(); // Гарантируем завершение операции записи на шине периферии
+              // ---- ОБРАБОТКА БУФЕРА 0 ----
+              UT_Process_PW_Data(fast_buf0_ptr[ch_idx], ch_idx);
+              // ----------------------------
 
-// Обработка данных
-	UT_Process_PW_Data(raw_data_ptr, ch_idx);
-	ch_idx = (ch_idx + 1) & 0x0FU;
+              // СНАПШОТ 2: Проверяем, не наступил ли DMA нам на пятки за время обработки
+              uint32_t cr_after = stream->CR;
+              uint32_t ct_after = (cr_after & DMA_SxCR_CT) ? 1U : 0U;
+
+              // Если пока мы читали Буфер 0, DMA остался в Буфере 1 (синхронизация не нарушена)
+              if (ct_after == 1U)
+              {
+                  last_processed_buf[ch_idx] = 0; // Фиксируем успех для Буфера 0
+              }
+              // Если ct_after стал равен 0 — значит произошла жесткая гонка шины,
+              // данные затерты. Мы просто НЕ обновляем флаг last_processed_buf.
+          }
+          else
+          {
+              // Мы опоздали. Чтобы не заклинить автомат, насильно переключаем стейт,
+              // как будто мы его обработали (жертвуем этим пакетом ради свежести следующих)
+              last_processed_buf[ch_idx] = 0;
+          }
+      }
+      // Логика для противоположного буфера:
+      // Если DMA сейчас пишет в Буфер 0 (ct_before == 0), значит Буфер 1 гарантированно ЗАПОЛНЕН.
+      else if (ct_before == 0U && last_processed_buf[ch_idx] != 1)
+      {
+          // Проверяем запас времени в Буфере 0
+          if (ndtr_before > 15U)
+          {
+              DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
+              uint32_t stream_num   = fast_stream_num[ch_idx];
+              uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
+              if (stream_num < 4U) dma_base->LIFCR = tc_mask; else dma_base->HIFCR = tc_mask;
+
+              // ---- ОБРАБОТКА БУФЕРА 1 ----
+              UT_Process_PW_Data(fast_buf1_ptr[ch_idx], ch_idx);
+              // ----------------------------
+
+              uint32_t cr_after = stream->CR;
+              uint32_t ct_after = (cr_after & DMA_SxCR_CT) ? 1U : 0U;
+
+              if (ct_after == 0U)
+              {
+                  last_processed_buf[ch_idx] = 1; // Фиксируем успех для Буфера 1
+              }
+          }
+          else
+          {
+              // Опоздали, сбрасываем этот шаг
+              last_processed_buf[ch_idx] = 1;
+          }
+      }
+
+      // Круговой инкремент канала (0..15)
+      ch_idx = (ch_idx + 1) & 0x0FU;
   }
     /* USER CODE END WHILE */
-  /* USER CODE BEGIN 3 */
+
+    /* USER CODE BEGIN 3 */
 
   /* USER CODE END 3 */
 }
