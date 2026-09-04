@@ -89,6 +89,8 @@ void Error_Handler(void);
 #define RXFB_C15_GPIO_Port GPIOA
 #define RXFB_C14_Pin GPIO_PIN_3
 #define RXFB_C14_GPIO_Port GPIOB
+#define TLed_Green_Pin GPIO_PIN_6
+#define TLed_Green_GPIO_Port GPIOB
 #define TBt_0_Pin GPIO_PIN_7
 #define TBt_0_GPIO_Port GPIOB
 

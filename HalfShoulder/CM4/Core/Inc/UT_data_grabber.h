@@ -39,6 +39,7 @@ extern const CaptureMap_t capture_map[TOTAL_CHANNELS];
 
 void UT_DataGrabber_Init(void);
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel);
+void volatile_memset32(volatile uint32_t* dst, uint32_t val, uint32_t count);
 
 
 #endif /* INC_UT_DATA_GRABBER_H_ */

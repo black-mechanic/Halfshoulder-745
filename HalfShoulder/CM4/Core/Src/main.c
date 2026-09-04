@@ -64,6 +64,7 @@ uint32_t            fast_tc_flag_mask[TOTAL_CHANNELS];	// Маска флага 
 DMA_Stream_TypeDef* fast_stream_ptr[TOTAL_CHANNELS];
 uint32_t*           fast_buf0_ptr[TOTAL_CHANNELS];
 uint32_t*           fast_buf1_ptr[TOTAL_CHANNELS];
+volatile uint32_t ch_idx;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -152,8 +153,9 @@ int main(void)
   Init_fast_DMA_cache();
   uint32_t missed_requests_counter[16] = {0};
   memset(missed_requests_counter, 0, sizeof(missed_requests_counter));
-  uint32_t ch_idx = 0;
-
+  ch_idx = 0;
+  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+  //TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
 
   // Массив флагов: какой буфер на каждом канале был УСПЕШНО обработан последним.
   // Инициализируем значением 2 (это значит "еще ничего не обрабатывали",

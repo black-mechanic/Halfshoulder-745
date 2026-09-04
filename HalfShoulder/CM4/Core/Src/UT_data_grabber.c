@@ -15,7 +15,7 @@ __attribute__((section(".RAM_DMA"))) uint32_t dma_buffer0[TOTAL_BUFF_SIZE];
 __attribute__((section(".RAM_DMA"))) uint32_t dma_buffer1[TOTAL_BUFF_SIZE];
 
 // Готовим цепь - это буфер в разделяемой с M7 памяти с готовыми напряжениями, токами и температурами.
-__attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
+__attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS] = {0};
 // 0 - пусто/свободно для M4, 1 - записано ядром M4 (готово для M7)
 __attribute__((section(".shared.flags"), aligned(4))) volatile uint8_t channel_ready[16] = {0};
 
@@ -70,6 +70,7 @@ void UT_DataGrabber_Init(void)
 // Буферов 2 для избегания Race condition
     memset(dma_buffer0, 0, sizeof(dma_buffer0));
     memset(dma_buffer1, 0, sizeof(dma_buffer1));
+    volatile_memset32(shared_chain, 0, (24 * TOTAL_CHANNELS));
     for (size_t i = 0; i < sizeof(channel_ready); i++) {
         channel_ready[i] = 0;
     }
@@ -142,6 +143,7 @@ void UT_DataGrabber_Init(void)
 __attribute__((section(".RamFunc"), noinline))
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
+	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
     // 1. Смещение в SRAM4 (24 * channel)
     uint32_t share_data_ptr = (channel << 4) + (channel << 3);
 
@@ -193,6 +195,14 @@ void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
             break; // Пачка обработана, выходим из поиска
         }
     }
+    TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
 }
 #pragma GCC pop_options
 
+void volatile_memset32(volatile uint32_t* dst, uint32_t val, uint32_t count)
+{
+    while (count--)
+    {
+        *dst++ = val;
+    }
+}
