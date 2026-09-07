@@ -171,10 +171,10 @@ Error_Handler();
 
 //	  // Вывод в лог (UART) для контроля
 	  if(c_counter > 4){
-		  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
 		  Logout_Channels_Data(meas_cells);
 		  c_counter = 0;
-		  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
 	  }else{
 		  c_counter++;
 	  }
