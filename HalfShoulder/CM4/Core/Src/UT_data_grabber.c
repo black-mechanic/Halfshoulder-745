@@ -187,11 +187,11 @@ void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
             COPY_STEP(20) COPY_STEP(21) COPY_STEP(22) COPY_STEP(23)
 
             #undef COPY_STEP
-
+			__DSB();
             // 3. ФИНАЛЬНЫЙ АККОРД: Данные полностью и атомарно лежат в SRAM4.
             // Только теперь выставляем флаг готовности для ядра M7.
             channel_ready[channel] = 1;
-
+            __DSB();
             break; // Пачка обработана, выходим из поиска
         }
     }

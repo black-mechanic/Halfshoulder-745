@@ -21,8 +21,6 @@ __attribute__((section(".RAM_D2_DMA"))) volatile CellState_t meas_cells[16] = {0
 __attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
 __attribute__((section(".shared.flags"), aligned(4))) volatile uint8_t channel_ready[16];
 
-uint8_t channel_processed_mask;
-uint32_t current_m7_ch = 0;
 
 // LUT таблица. Индекс — это значение дельты. На выходе — 2 бита (0..3).
 // Заполняется один раз при старте M7.
@@ -42,9 +40,6 @@ void Init_parser_mechanisms(void)
     for(uint16_t i = 0; i < 16; i++){
     	meas_cells[i].Indx = i;
     }
-
-    channel_processed_mask = 0;
-    current_m7_ch = 0;
 }
 
 
@@ -61,32 +56,43 @@ void M7_Process_Shared_Data(void)
 		if (channel_ready[safe_ch] == 0) {
 			continue; // Данные еще не готовы или уже обработаны
 	    }
-		__DMB();
+		__DSB();
+		// ПАРАНОИДАЛЬНЫЙ ТЕСТ: Перепроверяем флаг готовности ЕЩЕ РАЗ.
+		// Если шина между D1 и D3 была в состоянии коллизии, это повторное чтение
+		// из SRAM4 создаст необходимый аппаратный зазор (Wait States) и гарантирует,
+		// что последующий доступ к data_ptr вернет 100% актуальные данные.
+		if (__builtin_expect((channel_ready[safe_ch] == 0), 0)) {
+			continue;
+		}
 		// Вычисляем позицию пачки в SRAM4
 		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3);
 		volatile uint32_t* data_ptr = &shared_chain[src_idx];
 
-		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Тест на постоянную сумму) ---
-		uint32_t total_sum = 0;
+		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Попарный жесткий контроль) ---
+		uint32_t error_accumulator = 0;
 
-		// Быстрое суммирование 22 элементов без счетчика цикла (Loop Unrolling)
-		// Читаем из SRAM4 напрямую в регистры M7
-		#define SUM_STEP(idx) total_sum += data_ptr[idx];	// SUM_STEP(22) SUM_STEP(23)
-		SUM_STEP(0)  SUM_STEP(1)  SUM_STEP(2)  SUM_STEP(3)
-		SUM_STEP(4)  SUM_STEP(5)  SUM_STEP(6)  SUM_STEP(7)
-		SUM_STEP(8)  SUM_STEP(9)  SUM_STEP(10) SUM_STEP(11)
-		SUM_STEP(12) SUM_STEP(13) SUM_STEP(14) SUM_STEP(15)
-		SUM_STEP(16) SUM_STEP(17) SUM_STEP(18) SUM_STEP(19)
-		SUM_STEP(20) SUM_STEP(21)
-		#undef SUM_STEP
+		// Развернутый макрос для проверки пары отсчетов.
+		// idx1 и idx2 — индексы элементов, составляющих пару.
+		// Валидный диапазон суммы длительностей 197 - 203 (идеальный 200)
+		#define CHECK_PAIR(idx1, idx2) { \
+            uint32_t pair_sum = (data_ptr[idx1] + data_ptr[idx2]) & 0xFFFFU; \
+            uint32_t diff = pair_sum - 197U; \
+            error_accumulator |= (diff & 0xFFFFFFF8U); \
+        }
 
-		// Проверка валидности суммы: диапазон [196 ... 204]
-		// Branchless трюк: вычитаем 2156, результат должен быть <= 88
-		if ((uint32_t)(total_sum - 2156U) > 88U) {
-			// Пачка битая или данные еще не обновились. Выходим.
-			// Если сумма не сошлась, сбрасываем флаг, чтобы не залипнуть, и уходим
-			channel_ready[safe_ch] = 0;
-			return;
+		// Проверяем 11 пар (всего 22 элемента: от 0 до 21)
+		// Если структура пар отличается, просто скорректируйте индексы внутри CHECK_PAIR
+		CHECK_PAIR(0, 1)   CHECK_PAIR(2, 3)   CHECK_PAIR(4, 5)   CHECK_PAIR(6, 7)
+		CHECK_PAIR(8, 9)   CHECK_PAIR(10, 11) CHECK_PAIR(12, 13) CHECK_PAIR(14, 15)
+		CHECK_PAIR(16, 17) CHECK_PAIR(18, 19) CHECK_PAIR(20, 21)
+		#undef CHECK_PAIR
+
+		// Финальная проверка: если хотя бы одна пара выбилась из диапазона,
+		// в error_accumulator запишется единица (или больше)
+		if (error_accumulator != 0) {
+			// Пакет забракован: хотя бы одна пара не уложилась в [193 ... 203]
+			TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin;
+			continue; // Переходим к следующему каналу (согласно прошлой оптимизации архитектуры)
 		}
 
 		// --- ШАГ 2: РАСКОДИРОВАНИЕ 3 БАЙТ ПО 12 НЕЧЕТНЫМ ОТСЧЕТАМ ---
@@ -124,6 +130,9 @@ void M7_Process_Shared_Data(void)
 		meas_cells[safe_ch].Temp = byte2;
 		// [КРИТИЧНО]: Сбрасываем флаг готовности.
 		// Теперь М4 знает, что М7 забрал данные, и канал можно писать по новой.
+		if(byte0 > 100) {
+			__NOP();
+		}
 		channel_ready[safe_ch] = 0;
 		__DSB();
 	}

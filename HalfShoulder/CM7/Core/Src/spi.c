@@ -136,13 +136,5 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef* spiHandle)
 
 /* USER CODE BEGIN 1 */
 
-void M7_SPI2_Master_Send_Packet(void)
-{
-	if (HAL_SPI_Transmit(&hspi2, (uint8_t*)meas_cells, sizeof(meas_cells), 100) != HAL_OK)
-	{
-	/* Обработка ошибки отправки (например, если линия занята) */
-		Error_Handler();
-	}
-}
 /* USER CODE END 1 */
 

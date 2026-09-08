@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Received_values_parser.h"
+#include "SPI_Service.h"
 #include "usart.h"
 #include "UART_service.h"
 #include <stdlib.h>
@@ -75,8 +76,11 @@ void My_MPU_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 void delay_us_test(uint32_t us) {
-    volatile uint32_t count = us * 100; // Подобрать коэффициент под частоту
-    while(count--);
+    uint32_t count = us * 100; // Подобрать коэффициент под частоту
+    while(count !=0){
+    	count--;
+    	__NOP();
+    }
 }
 /* USER CODE END 0 */
 
@@ -151,8 +155,8 @@ Error_Handler();
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  MX_SPI2_Init();
   MX_CRC_Init();
+  MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
   MX_USART3_UART_Init(); // Используется для тестов
   Init_parser_mechanisms();
@@ -165,12 +169,12 @@ Error_Handler();
   HAL_Delay(500);
   while (1)
   {
-	  TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
+	  //TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
 	  M7_Process_Shared_Data();	// Занимает около 1 мкСек
-	  TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
+	  //TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
 
-//	  // Вывод в лог (UART) для контроля
-	  if(c_counter > 4){
+  // Вывод в лог (UART) для контроля
+	  if(c_counter > 40){
 		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
 		  Logout_Channels_Data(meas_cells);
 		  c_counter = 0;
@@ -179,15 +183,13 @@ Error_Handler();
 		  c_counter++;
 	  }
 
-// Медленный тестовый вывод данных поканально. Удобен наличием форматирования, но исключает реальную работу установки
-//		M7_Log_Channel_Data(c_channel, meas_cells[c_channel]);	// ТЕСТ. Просто вывод в лог (UART) для контроля
-//		c_channel = (c_channel + 1) & 0x0FU; 					// ТЕСТ. Просто вывод в лог (UART) для контроля
-//	  	HAL_Delay(100);											// ТЕСТ. Это нужно только для UART
+	  Update_TX_Packet_Data();
 
-//	  M7_Sort_FastCells(sort_cells);	// Это не нужно. Теперь сортируется в N6
+	  //Send_SPI_Packet();
 
-	  M7_SPI2_Master_Send_Packet();
-	  delay_us_test(7);	// сейчас даёт около 35 uS
+	  //delay_us_test(70);	// сейчас даёт около 35 uS
+	  //HAL_Delay(1);
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

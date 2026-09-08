@@ -41,7 +41,7 @@ extern SPI_HandleTypeDef hspi2;
 void MX_SPI2_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-void M7_SPI2_Master_Send_Packet(void);
+
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus
