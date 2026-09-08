@@ -162,15 +162,52 @@ int main(void)
   // чтобы автомат корректно подхватил любое начальное состояние DMA).
   uint8_t last_processed_buf[16] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
 
+#define SILENT_THRESHOLD  50U
+
+  static uint32_t last_ndtr_val[16] = {0};			// следит за физическим движением данных внутри полубуфера.
+  static uint32_t channel_silent_counter[16] = {0};	// считает время «тишины» датчика.
+  static uint32_t last_ct_val[16] = {0};			// страхует от идеального совпадения NDTR при быстром круговом заполнении памяти.
 
   while (1)
   {
       volatile DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
+      uint32_t current_ndtr = stream->NDTR;
+      uint32_t current_ct   = (stream->CR & DMA_SxCR_CT) ? 1U : 0U;
+
+      // ЖЕСТКИЙ ФИЛЬТР ПОД ПЕРИОД 15 мкСек:
+      // Канал считается заклинившим, только если и NDTR, и целевой буфер CT абсолютно неподвижны
+      if (current_ndtr == last_ndtr_val[ch_idx] && current_ct == last_ct_val[ch_idx])
+       {
+           // Порог 100 заходов гарантирует окно ожидания >200 мкСек на -O2.
+           // Если датчик выдает импульсы, за это время DMA обязан был переключить CT минимум 3 раза.
+           if (channel_silent_counter[ch_idx] < 100U)
+           {
+               channel_silent_counter[ch_idx]++;
+           }
+           else
+           {
+               // [АВАРИЯ]: Канал выключен (фронтов нет).
+               // Принудительно выравниваем стейт буфера под текущий застывший таргет DMA,
+               // чтобы когда ячейку включат, мы начали приём со свежего кадра, а не с архива.
+               last_processed_buf[ch_idx] = current_ct;
+
+               // Быстро уходим, сохраняя процессорное время для остальных 15 каналов!
+               ch_idx = (ch_idx + 1) & 0x0FU;
+               continue;
+           }
+       }
+       else
+       {
+           // Канал живой: зафиксировано движение NDTR или переключение полубуферов!
+           channel_silent_counter[ch_idx] = 0;
+           last_ndtr_val[ch_idx] = current_ndtr;
+           last_ct_val[ch_idx]   = current_ct;
+       }
 
       // СНАПШОТ 1: Читаем аппаратные регистры в локальные переменные за один миг
       uint32_t cr_before  = stream->CR;
-      uint32_t ndtr_before = stream->NDTR; // Сколько ОСТАЛОСЬ записать в текущий буфер (от 52 до 1) [RM0399]
-      uint32_t ct_before   = (cr_before & DMA_SxCR_CT) ? 1U : 0U; // Куда DMA пишет СЕЙЧАС (0 или 1) [RM0399]
+      uint32_t ndtr_before = current_ndtr; // Сколько ОСТАЛОСЬ записать в текущий буфер (от 52 до 1) [RM0399]
+      uint32_t ct_before   = current_ct; // Куда DMA пишет СЕЙЧАС (0 или 1) [RM0399]
 
       // Логика определения готовности:
       // Если DMA сейчас пишет в Буфер 1 (ct_before == 1), значит Буфер 0 уже гарантированно ЗАПОЛНЕН.

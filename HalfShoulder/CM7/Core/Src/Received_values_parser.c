@@ -44,7 +44,7 @@ void Init_parser_mechanisms(void)
 
 
 #pragma GCC push_options
-#pragma GCC optimize ("O2")
+#pragma GCC optimize ("O3")
 //// Атрибут noinline гарантирует, что компилятор не "встроит" её тело обратно в обычную main
 __attribute__((section(".RamFunc"), noinline))
 void M7_Process_Shared_Data(void)
@@ -131,6 +131,7 @@ void M7_Process_Shared_Data(void)
 		// [КРИТИЧНО]: Сбрасываем флаг готовности.
 		// Теперь М4 знает, что М7 забрал данные, и канал можно писать по новой.
 		if(byte0 > 100) {
+			//TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin;
 			__NOP();
 		}
 		channel_ready[safe_ch] = 0;

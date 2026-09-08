@@ -184,11 +184,12 @@ Error_Handler();
 	  }
 
 	  Update_TX_Packet_Data();
+	  //M7_SPI2_Master_Send_Packet();
 
-	  //Send_SPI_Packet();
+	  Send_SPI_Packet();
 
-	  //delay_us_test(70);	// сейчас даёт около 35 uS
-	  //HAL_Delay(1);
+	  //delay_us_test(10);	// сейчас даёт около 35 uS
+
 
     /* USER CODE END WHILE */
 

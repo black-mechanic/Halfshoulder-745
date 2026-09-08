@@ -143,9 +143,10 @@ void UT_DataGrabber_Init(void)
 __attribute__((section(".RamFunc"), noinline))
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
-	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+
     // 1. Смещение в SRAM4 (24 * channel)
     uint32_t share_data_ptr = (channel << 4) + (channel << 3);
+    uint32_t share_data_ptr2 = share_data_ptr + 24;	// Тестовый соседний канал
 
     // 2. Если М7 еще не успел забрать предыдущий пакет этого канала,
     // а М4 уже принес новый — мы просто ПЕРЕЗАПИСЫВАЕМ данные сверху (ведь нам важна свежесть).
@@ -168,15 +169,17 @@ void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
             {
                 break; // Выходим без взвода флага ready. М7 этот полупустой пакет не увидит.
             }
-
+            TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
             // Указатель на точку старта сразу ПОСЛЕ паузы
             uint32_t* data_ptr = &buff[i + 1];
             uint32_t val_a = *data_ptr;
-
+            uint32_t tmp_val;
             // Разворачиваем цикл на 24 шага через инкремент указателя *(++data_ptr)
             #define COPY_STEP(idx) \
                 uint32_t val_b##idx = *(++data_ptr); \
-                shared_chain[share_data_ptr + idx] = val_b##idx - val_a; \
+                tmp_val = val_b##idx - val_a; \
+                shared_chain[share_data_ptr2 + idx] = tmp_val; \
+                shared_chain[share_data_ptr + idx] = tmp_val; \
                 val_a = val_b##idx;
 
             COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
@@ -191,6 +194,7 @@ void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
             // 3. ФИНАЛЬНЫЙ АККОРД: Данные полностью и атомарно лежат в SRAM4.
             // Только теперь выставляем флаг готовности для ядра M7.
             channel_ready[channel] = 1;
+            channel_ready[channel+1] = 1;
             __DSB();
             break; // Пачка обработана, выходим из поиска
         }

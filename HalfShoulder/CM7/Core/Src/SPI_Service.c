@@ -14,9 +14,10 @@
 extern CRC_HandleTypeDef hcrc;
 extern SPI_HandleTypeDef hspi2; // Замените на ваш индекс SPI (например, hspi1 или hspi4)
 
+void M7_SPI2_Master_Send_Packet(void);
 // Буфер для отправки, выровнен по границе 32 бит для DMA
 
-__attribute__((aligned(4),section(".RAM_D2_DMA"))) volatile Packet_t tx_packet = {0};
+__attribute__((aligned(4),section(".RAM_D2_DMA"))) Packet_t tx_packet = {0};
 
 // Функция заполнения полезной нагрузки (вызывайте её по мере обновления данных ячеек)
 void Update_TX_Packet_Data(void)
@@ -32,52 +33,50 @@ void Update_TX_Packet_Data(void)
     tx_packet.res1 = 0; // Обязательно обнуляем или используем резерв под кастомные флаги
     tx_packet.res2 = 0;
     tx_packet.res3 = 0;
+    tx_packet.cells[0].Indx = 0xA5;
+    tx_packet.packet_crc = 0;
+    uint32_t crc_result = HAL_CRC_Calculate(&hcrc, (uint32_t*)&tx_packet, sizeof(Packet_t));
+    tx_packet.packet_crc = (uint8_t)(crc_result & 0xFF);
 }
 
 
 void Send_SPI_Packet(void)
 {
-    // 1. Проверяем, что прошлый пакет полностью улетел (CSTART == 0)
-    if ((SPI2->CR1 & SPI_CR1_CSTART) == 0)
+    // 1. Создаем ЛОКАЛЬНЫЙ буфер в обычном стеке процессора (чистые 68 байт)
+    // С обычной памятью стека функция HAL_SPI_Transmit работает со скоростью света и без сбоев шины
+    __attribute__((aligned(4))) Packet_t local_buffer;
+
+    // 2. Заполняем маркер и CRC в глобальной tx_packet (как обычно)
+//    tx_packet.cells.Indx = 0xA5;
+//    tx_packet.packet_crc = 0;
+//    uint32_t crc_result = HAL_CRC_Calculate(&hcrc, (uint32_t*)&tx_packet, sizeof(Packet_t));
+//    tx_packet.packet_crc = (uint8_t)(crc_result & 0xFF);
+
+    // 3. МГНОВЕННОЕ КОПИРОВАНИЕ
+    // Копируем готовый пакет из RAM D2 в локальный буфер стека.
+    // Так как оптимизация -O2 включена, процессор M7 сделает это за пару тактов через регистры
+    local_buffer = tx_packet;
+
+    // 4. СТАНДАРТНАЯ ОТПРАВКА ЧЕРЕЗ HAL
+    // Передаем локальный буфер. HAL сам настроит CR2, IFCR, SPE, CSTART и побайтово всё отправит.
+    // Таймаут 10 мс — более чем достаточно для 68 байт.
+    if (HAL_SPI_Transmit(&hspi2, (uint8_t*)&local_buffer, sizeof(Packet_t), 10) != HAL_OK)
     {
-        // 2. Готовим маркер и CRC
-        tx_packet.cells[0].Indx = 0xA5;
-        tx_packet.packet_crc = 0;
-        uint32_t crc_result = HAL_CRC_Calculate(&hcrc, (uint32_t*)&tx_packet, 17);
-        tx_packet.packet_crc = (uint8_t)(crc_result & 0xFF);
+        // Если что-то пошло не так (например, задержка на линии), HAL сам сбросит все ошибки.
+        // Мы можем просто зафиксировать ошибку в статистику: spi_tx_errors++;
 
-        // 3. СБРОС И ИНИЦИАЛИЗАЦИЯ SPI2
-        CLEAR_BIT(SPI2->CR1, SPI_CR1_SPE);
-        SPI2->IFCR = 0xFFFFFFFF; // Очищаем старые флаги EOT / TXC
-
-        // 4. КОНФИГУРАЦИЯ РАЗМЕРА И ВКЛЮЧЕНИЕ
-        SPI2->CR2 = sizeof(Packet_t); // Нам нужно передать строго 68 байт
-
-        // ВАЖНО: Выключаем TXDMAEN, так как мы пишем процессором, а не DMA
-        CLEAR_BIT(SPI2->CFG1, SPI_CFG1_TXDMAEN);
-
-        SET_BIT(SPI2->CR1, SPI_CR1_SPE);
-        SET_BIT(SPI2->CR1, SPI_CR1_CSTART); // Запускаем автомат генерации клока
-
-        // 5. ПРЯМАЯ ПОБАЙТОВАЯ ЗАПИСЬ В FIFO (Замена MDMA)
-        // Массив данных tx_packet приводим к побайтовому указателю
-        uint8_t *p_data = (uint8_t*)&tx_packet;
-
-        for (uint32_t i = 0; i < sizeof(Packet_t); i++)
-        {
-            // Ждем, пока в FIFO SPI2 освободится место для следующего байта (флаг TXP)
-            // Бит 1 (TXP) в регистре SR равен 1, когда FIFO готово принять данные
-            while ((SPI2->SR & SPI_SR_TXP) == 0)
-            {
-                // Защита от зависания (Таймаут не нужен, так как Master сам крутит клок)
-            }
-
-            // Внимание: пишем строго байтом!
-            // Приведение типа к __IO uint8_t заставляет компилятор сгенерировать
-            // инструкцию STRB (Store Byte), которая корректно продвигает FIFO H7 на 1 байт
-            *(__IO uint8_t *)&SPI2->TXDR = p_data[i];
-        }
+        // ВНИМАНИЕ: Не вызывайте здесь Error_Handler(), чтобы прибор не завис наглухо
+        // из-за случайной помехи. Просто пропускайте кадр.
     }
+}
+
+void M7_SPI2_Master_Send_Packet(void)
+{
+	if (HAL_SPI_Transmit(&hspi2, (uint8_t*)meas_cells, sizeof(meas_cells), 100) != HAL_OK)
+	{
+	/* Обработка ошибки отправки (например, если линия занята) */
+		Error_Handler();
+	}
 }
 
 
