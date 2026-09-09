@@ -44,7 +44,7 @@ void Init_parser_mechanisms(void)
 
 
 #pragma GCC push_options
-#pragma GCC optimize ("O3")
+//#pragma GCC optimize ("O2")
 //// Атрибут noinline гарантирует, что компилятор не "встроит" её тело обратно в обычную main
 __attribute__((section(".RamFunc"), noinline))
 void M7_Process_Shared_Data(void)
@@ -68,31 +68,37 @@ void M7_Process_Shared_Data(void)
 		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3);
 		volatile uint32_t* data_ptr = &shared_chain[src_idx];
 
-		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Попарный жесткий контроль) ---
+		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Железобетонная копия в стек) ---
 		uint32_t error_accumulator = 0;
+		uint32_t Summ_accum = 0;
 
-		// Развернутый макрос для проверки пары отсчетов.
-		// idx1 и idx2 — индексы элементов, составляющих пару.
-		// Валидный диапазон суммы длительностей 197 - 203 (идеальный 200)
-		#define CHECK_PAIR(idx1, idx2) { \
-            uint32_t pair_sum = (data_ptr[idx1] + data_ptr[idx2]) & 0xFFFFU; \
-            uint32_t diff = pair_sum - 197U; \
-            error_accumulator |= (diff & 0xFFFFFFF8U); \
-        }
+		// Создаем локальный буфер в чистом стеке ядра M7 на 22 элемента
+		uint32_t local_pack[22];
 
-		// Проверяем 11 пар (всего 22 элемента: от 0 до 21)
-		// Если структура пар отличается, просто скорректируйте индексы внутри CHECK_PAIR
-		CHECK_PAIR(0, 1)   CHECK_PAIR(2, 3)   CHECK_PAIR(4, 5)   CHECK_PAIR(6, 7)
-		CHECK_PAIR(8, 9)   CHECK_PAIR(10, 11) CHECK_PAIR(12, 13) CHECK_PAIR(14, 15)
-		CHECK_PAIR(16, 17) CHECK_PAIR(18, 19) CHECK_PAIR(20, 21)
-		#undef CHECK_PAIR
+		// Копируем "напролом" 22 элемента из SRAM4 в стек процессора.
+		// Это атомарная и безопасная операция, компилятор не сможет запутаться в адресах.
+		for(uint32_t i = 0; i < 22; i++) {
+			local_pack[i] = data_ptr[i];
+		}
 
-		// Финальная проверка: если хотя бы одна пара выбилась из диапазона,
-		// в error_accumulator запишется единица (или больше)
-		if (error_accumulator != 0) {
-			// Пакет забракован: хотя бы одна пара не уложилась в [193 ... 203]
+		// Выполняем проверку 11 пар по фиксированному локальному массиву стека
+		for(uint32_t p = 0; p < 22; p += 2) {
+			uint32_t pair_sum = (data_ptr[p] + data_ptr[p + 1]) & 0xFFFFU;
+			Summ_accum += pair_sum;
+
+			// Используем стандартное, понятное дебагеру беззнаковое сравнение.
+			// Если пара вылетает за [197 ... 203], то условие (pair_sum - 197U) > 6U
+			// вернет 1, и мы запишем её в error_accumulator
+			if ((uint32_t)(pair_sum - 197U) > 6U) {
+				error_accumulator |= 1U;
+			}
+		}
+		// Финальное логическое сравнение. Порог 2150U (при норме 2200)
+		if (error_accumulator != 0 && Summ_accum > 2250U) {
 			TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin;
-			continue; // Переходим к следующему каналу (согласно прошлой оптимизации архитектуры)
+			channel_ready[safe_ch] = 0;
+			__DSB();
+			continue;
 		}
 
 		// --- ШАГ 2: РАСКОДИРОВАНИЕ 3 БАЙТ ПО 12 НЕЧЕТНЫМ ОТСЧЕТАМ ---

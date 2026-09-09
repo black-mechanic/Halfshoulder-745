@@ -118,9 +118,9 @@ int main(void)
 
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
   HAL_Init();
-
   /* USER CODE BEGIN Init */
   My_MPU_Config();
+
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -174,21 +174,21 @@ Error_Handler();
 	  //TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
 
   // Вывод в лог (UART) для контроля
-	  if(c_counter > 40){
-		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-		  Logout_Channels_Data(meas_cells);
-		  c_counter = 0;
-		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-	  }else{
-		  c_counter++;
-	  }
+//	  if(c_counter > 40){
+//		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+//		  Logout_Channels_Data(meas_cells);
+//		  c_counter = 0;
+//		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+//	  }else{
+//		  c_counter++;
+//	  }
 
-	  Update_TX_Packet_Data();
+	  //Update_TX_Packet_Data();
 	  //M7_SPI2_Master_Send_Packet();
 
-	  Send_SPI_Packet();
+	  //Send_SPI_Packet();
 
-	  //delay_us_test(10);	// сейчас даёт около 35 uS
+	  delay_us_test(5);	// сейчас даёт около 35 uS
 
 
     /* USER CODE END WHILE */
@@ -310,6 +310,7 @@ void My_MPU_Config(void)
 	MPU_InitStruct.DisableExec      = MPU_INSTRUCTION_ACCESS_DISABLE; // Запрещаем исполнение кода из этой памяти
 
 	HAL_MPU_ConfigRegion(&MPU_InitStruct);
+
 	HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
 }
 /* USER CODE END 4 */

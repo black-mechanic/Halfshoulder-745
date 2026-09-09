@@ -6,6 +6,7 @@
  */
 #include "main.h"
 #include "tim.h"
+#include "core_cm4.h"
 #include <string.h>
 #include "UT_data_grabber.h"
 #include "shared_mem.h"
@@ -138,68 +139,65 @@ void UT_DataGrabber_Init(void)
 }
 
 #pragma GCC push_options
-#pragma GCC optimize ("O3")
+#pragma GCC optimize ("O0")
 
 __attribute__((section(".RamFunc"), noinline))
 void UT_Process_PW_Data(uint32_t* buff, uint32_t channel)
 {
+	if (channel_ready[channel] == 0)
+	{
+		// 1. Смещение в SRAM4 (24 * channel)
+		uint32_t share_data_ptr = (channel << 4) + (channel << 3);
+		//uint32_t share_data_ptr2 = share_data_ptr + 24;	// Тестовый соседний канал
 
-    // 1. Смещение в SRAM4 (24 * channel)
-    uint32_t share_data_ptr = (channel << 4) + (channel << 3);
-    uint32_t share_data_ptr2 = share_data_ptr + 24;	// Тестовый соседний канал
+		// 2. Если М7 еще не успел забрать предыдущий пакет этого канала,
+		// а М4 уже принес новый — мы просто ПЕРЕЗАПИСЫВАЕМ данные сверху (ведь нам важна свежесть).
+		// Никаких блокировок делать не нужно.
 
-    // 2. Если М7 еще не успел забрать предыдущий пакет этого канала,
-    // а М4 уже принес новый — мы просто ПЕРЕЗАПИСЫВАЕМ данные сверху (ведь нам важна свежесть).
-    // Никаких блокировок делать не нужно.
+		uint32_t curr_val = *buff;
+		uint32_t quants[24] = {0};
+		// Сканируем буфер в поисках паузы
+		for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+		{
+			uint32_t next_val = buff[i + 1];
+			uint32_t pause_val = next_val - curr_val;
+			curr_val = next_val;
 
-    uint32_t curr_val = *buff;
+			// Branchless проверка диапазона паузы 601...799
+			if ((uint32_t)(pause_val - 601U) < 199U)
+			{
 
-    // Сканируем буфер в поисках паузы
-    for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
-    {
-        uint32_t next_val = buff[i + 1];
-        uint32_t pause_val = next_val - curr_val;
-        curr_val = next_val;
+				// ЗАЩИТА ОТ ВЫХОДА ЗА ГРАНИЦЫ: Если пачка импульсов разорвана между DMA-буферами
+				if (i + 24 >= DMA_RAW_BUF_SIZE)
+				{
+					break; // Выходим без взвода флага ready. М7 этот полупустой пакет не увидит.
+				}
 
-        // Branchless проверка диапазона паузы 601...799
-        if ((uint32_t)(pause_val - 601U) < 199U)
-        {
-            // ЗАЩИТА ОТ ВЫХОДА ЗА ГРАНИЦЫ: Если пачка импульсов разорвана между DMA-буферами
-            if (i + 24 >= DMA_RAW_BUF_SIZE)
-            {
-                break; // Выходим без взвода флага ready. М7 этот полупустой пакет не увидит.
-            }
-            TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-            // Указатель на точку старта сразу ПОСЛЕ паузы
-            uint32_t* data_ptr = &buff[i + 1];
-            uint32_t val_a = *data_ptr;
-            uint32_t tmp_val;
-            // Разворачиваем цикл на 24 шага через инкремент указателя *(++data_ptr)
-            #define COPY_STEP(idx) \
-                uint32_t val_b##idx = *(++data_ptr); \
-                tmp_val = val_b##idx - val_a; \
-                shared_chain[share_data_ptr2 + idx] = tmp_val; \
-                shared_chain[share_data_ptr + idx] = tmp_val; \
-                val_a = val_b##idx;
+				TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+				// Жестко фиксируем константный указатель на начало полезных данных кадра
+				uint32_t* const base_ptr = &buff[i + 1];
 
-            COPY_STEP(0)  COPY_STEP(1)  COPY_STEP(2)  COPY_STEP(3)
-            COPY_STEP(4)  COPY_STEP(5)  COPY_STEP(6)  COPY_STEP(7)
-            COPY_STEP(8)  COPY_STEP(9)  COPY_STEP(10) COPY_STEP(11)
-            COPY_STEP(12) COPY_STEP(13) COPY_STEP(14) COPY_STEP(15)
-            COPY_STEP(16) COPY_STEP(17) COPY_STEP(18) COPY_STEP(19)
-            COPY_STEP(20) COPY_STEP(21) COPY_STEP(22) COPY_STEP(23)
+				 for (uint32_t d = 0; d < 23; d++)
+				{
+					// Вычисляем дельту "в лоб" по фиксированным, константным индексам.
+					// На уровне ассемблера это превращается в строгую, линеаризованную
+					// последовательность, где обгон транзакций в буфере записи физически невозможен.
+					 quants[d] = base_ptr[d + 1] - base_ptr[d];
+					shared_chain[share_data_ptr + d] = (base_ptr[d + 1] - base_ptr[d]) & 0xFFFFU;
+				}
 
-            #undef COPY_STEP
-			__DSB();
-            // 3. ФИНАЛЬНЫЙ АККОРД: Данные полностью и атомарно лежат в SRAM4.
-            // Только теперь выставляем флаг готовности для ядра M7.
-            channel_ready[channel] = 1;
-            channel_ready[channel+1] = 1;
-            __DSB();
-            break; // Пачка обработана, выходим из поиска
-        }
-    }
-    TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+			   __DSB(); // Выталкиваем вычисленные дельты в SRAM4
+			   //SCB_CleanDCache_by_Addr((uint32_t*)&shared_chain[channel * 24], count * sizeof(uint32_t));
+			   // Отдаем канал ядру М7
+			   channel_ready[channel] = 1;
+			   __DMB();
+			   __DSB();
+
+			   break; // Пачка обработана, выходим из поиска
+			}
+		}
+		TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+	}
 }
 #pragma GCC pop_options
 
