@@ -1,25 +1,32 @@
 /*
  * Типы и структуры для межядерного обмена
  * Created on: 5 мая 2026 г.
+ * Исправлено 10 сентября 2026 г.
  * Author: oav
  */
-#ifndef SHARED_MEM_H
-#define SHARED_MEM_H
+
+#ifndef SHARED_DATA_H
+#define SHARED_DATA_H
 
 #include <stdint.h>
 
 #define TOTAL_CHANNELS      16
-#define HSEM_ID_DATA_READY  0
+#define HSEM_ID_BASE 0 // Используем семафоры от 0 до 15
 
-typedef uint32_t shared_val_t;
+// Строго 4 байта, упакована и выровнена по границе 32 бит
+typedef struct __attribute__((packed, aligned(4))) {
+    uint8_t Indx;
+    uint8_t Udc;
+    uint8_t AI_1;
+    uint8_t Temp;
+} CellState_t;
 
-// Единый массив для всех 16 каналов в SRAM4 (0x38000000)
-// extern volatile гарантирует, что КАЖДЫЙ тик импульса будет читаться из физической RAM
-extern volatile shared_val_t shared_chain[24 * TOTAL_CHANNELS];
+// Общая структура обмена в SRAM4 (всего 64 байта)
+typedef struct {
+    CellState_t channels[16];
+} SharedMemory_t;
 
-// Массив флагов готовности каналов (0 - свободно для M4, 1 - готово для M7)
-// Он ТАКЖЕ должен лежать в SRAM4 и быть видимым обоим ядрам!
-extern volatile uint8_t channel_ready[TOTAL_CHANNELS];
+// Объявляем внешнюю переменную, привязанную к секции линкера
+extern volatile SharedMemory_t shared_data __attribute__((section(".sram4_shared_section")));
 
-#endif /* SHARED_MEM_H */
-
+#endif

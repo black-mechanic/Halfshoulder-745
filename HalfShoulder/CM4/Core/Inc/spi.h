@@ -29,7 +29,7 @@ extern "C" {
 #include "main.h"
 
 /* USER CODE BEGIN Includes */
-#include "Received_values_parser.h"
+
 /* USER CODE END Includes */
 
 extern SPI_HandleTypeDef hspi2;

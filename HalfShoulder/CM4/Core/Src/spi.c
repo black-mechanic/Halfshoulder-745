@@ -64,9 +64,7 @@ void MX_SPI2_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN SPI2_Init 2 */
-  CLEAR_BIT(SPI2->CFG1, SPI_CFG1_TXDMAEN); // Переводим SPI в режим работы с CPU (выключаем DMA триггеры)
-  CLEAR_BIT(SPI2->IER, SPI_IER_TXPIE | SPI_IER_EOTIE); // НАМЕРТВО ЗАПРЕЩАЕМ прерывания FIFO и EOT, спасая от HardFault
-  SET_BIT(SPI2->CR1, SPI_CR1_SPE);         // Включаем SPI глобально ОДИН РАЗ на всю жизнь прибора
+
   /* USER CODE END SPI2_Init 2 */
 
 }

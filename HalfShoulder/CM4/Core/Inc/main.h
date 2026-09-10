@@ -57,38 +57,6 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define RXFB_C8_Pin GPIO_PIN_3
-#define RXFB_C8_GPIO_Port GPIOA
-#define RXFB_C7_Pin GPIO_PIN_10
-#define RXFB_C7_GPIO_Port GPIOB
-#define RXFB_C6_Pin GPIO_PIN_10
-#define RXFB_C6_GPIO_Port GPIOH
-#define RXFB_C3_Pin GPIO_PIN_11
-#define RXFB_C3_GPIO_Port GPIOH
-#define RXFB_C9_Pin GPIO_PIN_12
-#define RXFB_C9_GPIO_Port GPIOH
-#define RXFB_C1_Pin GPIO_PIN_12
-#define RXFB_C1_GPIO_Port GPIOD
-#define RXFB_C2_Pin GPIO_PIN_13
-#define RXFB_C2_GPIO_Port GPIOD
-#define RXFB_C4_Pin GPIO_PIN_14
-#define RXFB_C4_GPIO_Port GPIOD
-#define RXFB_C5_Pin GPIO_PIN_8
-#define RXFB_C5_GPIO_Port GPIOJ
-#define RXFB_C10_Pin GPIO_PIN_6
-#define RXFB_C10_GPIO_Port GPIOC
-#define RXFB_C11_Pin GPIO_PIN_7
-#define RXFB_C11_GPIO_Port GPIOC
-#define RXFB_C12_Pin GPIO_PIN_8
-#define RXFB_C12_GPIO_Port GPIOC
-#define RXFB_C13_Pin GPIO_PIN_9
-#define RXFB_C13_GPIO_Port GPIOC
-#define RXFB_C16_Pin GPIO_PIN_0
-#define RXFB_C16_GPIO_Port GPIOI
-#define RXFB_C15_Pin GPIO_PIN_15
-#define RXFB_C15_GPIO_Port GPIOA
-#define RXFB_C14_Pin GPIO_PIN_3
-#define RXFB_C14_GPIO_Port GPIOB
 #define TLed_Green_Pin GPIO_PIN_6
 #define TLed_Green_GPIO_Port GPIOB
 #define TBt_0_Pin GPIO_PIN_7
