@@ -25,9 +25,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "dma.h"
 #include <string.h>
-#include "UT_data_grabber.h"
+#include "Received_values_parser.h"
+#include "SPI_Service.h"
+#include "UART_service.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -72,7 +73,7 @@ volatile uint32_t ch_idx;
 /* Private function prototypes -----------------------------------------------*/
 static void MPU_Config(void);
 /* USER CODE BEGIN PFP */
-void Init_fast_DMA_cache(void);
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -88,17 +89,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-	HAL_InitTick(TICK_INT_PRIORITY);
-	// Это позволяет остановить периферию во время отладки вместе с CPU
-	// --- Для таймеров шины APB1 (Регистр APB1LFZ1) ---
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM2; // Заморозка TIM2
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM3; // Заморозка TIM3
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM4; // Заморозка TIM4
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM5; // Заморозка TIM5
-//
-//	// --- Для таймеров шины APB2 (Регистр APB2FZ) ---
-//	DBGMCU->APB2FZ1  |= DBGMCU_APB2FZ1_DBG_TIM8;  // Заморозка TIM8
 	HAL_Delay(1000);
   /* USER CODE END 1 */
 
@@ -144,13 +134,13 @@ int main(void)
   MX_CRC_Init();
   /* USER CODE BEGIN 2 */
 
-  UT_DataGrabber_Init();
+
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  Init_fast_DMA_cache();
+
   uint32_t missed_requests_counter[16] = {0};
   memset(missed_requests_counter, 0, sizeof(missed_requests_counter));
   ch_idx = 0;
@@ -311,31 +301,7 @@ void PeriphCommonClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-void Init_fast_DMA_cache(void) {
-    for (uint32_t i = 0; i < TOTAL_CHANNELS; i++) {
-        TIM_HandleTypeDef* htim = capture_map[i].htim;
-        DMA_HandleTypeDef* hdma = htim->hdma[capture_map[i].dma_id];
-        DMA_Stream_TypeDef* stream = (DMA_Stream_TypeDef*)hdma->Instance;
 
-        fast_stream_ptr[i] = stream;
-        fast_buf0_ptr[i]   = &dma_buffer0[i * DMA_RAW_BUF_SIZE];
-        fast_buf1_ptr[i]   = &dma_buffer1[i * DMA_RAW_BUF_SIZE];
-
-        // Определение базы DMA
-        DMA_TypeDef* dma_base = ((uint32_t)stream < (uint32_t)DMA2_Stream0) ? DMA1 : DMA2;
-        fast_dma_base[i] = dma_base;
-
-        // Безопасный расчет номера стрима для STM32H7
-        // Стрим 0 начинается с адреса dma_base + 0x10. Каждый стрим занимает 0x18 байт.
-        // Это физический размер блока регистров, выделенного под один конкретный поток (Stream)
-        uint32_t stream_num = ((uint32_t)stream - ((uint32_t)dma_base + 0x10U)) / 0x18U;
-        fast_stream_num[i] = stream_num;
-
-        // Маска флага TC (Transfer Complete) для регистров LISR/HISR
-        static const uint8_t flag_offsets[] = {5, 11, 21, 27, 5, 11, 21, 27};
-        fast_tc_flag_mask[i] = 0x1U << flag_offsets[stream_num];
-    }
-}
 /* USER CODE END 4 */
 
  /* MPU Configuration */
@@ -354,7 +320,7 @@ void MPU_Config(void)
   MPU_InitStruct.BaseAddress = 0x08100000;
   MPU_InitStruct.Size = MPU_REGION_SIZE_512KB;
   MPU_InitStruct.SubRegionDisable = 0x0;
-  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL0;
+  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL1;
   MPU_InitStruct.AccessPermission = MPU_REGION_PRIV_RO;
   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_ENABLE;
   MPU_InitStruct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
@@ -366,11 +332,11 @@ void MPU_Config(void)
   /** Initializes and configures the Region and the memory to be protected
   */
   MPU_InitStruct.Number = MPU_REGION_NUMBER1;
-  MPU_InitStruct.BaseAddress = 0x10040000;
-  MPU_InitStruct.Size = MPU_REGION_SIZE_16KB;
-  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL1;
+  MPU_InitStruct.BaseAddress = 0x38000000;
+  MPU_InitStruct.Size = MPU_REGION_SIZE_64KB;
   MPU_InitStruct.AccessPermission = MPU_REGION_FULL_ACCESS;
   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+  MPU_InitStruct.IsShareable = MPU_ACCESS_SHAREABLE;
   MPU_InitStruct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);

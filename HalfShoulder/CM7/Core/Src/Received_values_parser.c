@@ -9,7 +9,7 @@
 #include <string.h>
 #include "Received_values_parser.h"
 #include "shared_mem.h"
-#include "UART_service.h"
+
 
 uint8_t delta_to_bits_lut[256];
 
@@ -18,8 +18,7 @@ __attribute__((section(".RAM_D2_DMA"))) volatile CellState_t meas_cells[16] = {0
 
 // Это область специально организованная так чтобы использовать эти переменные из обоих ядер
 // Никакие режимы компиляции не ломают их адресное расположение
-__attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
-__attribute__((section(".shared.flags"), aligned(4))) volatile uint8_t channel_ready[16];
+volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
 
 
 // LUT таблица. Индекс — это значение дельты. На выходе — 2 бита (0..3).

@@ -27,6 +27,6 @@ typedef struct {
 } SharedMemory_t;
 
 // Объявляем внешнюю переменную, привязанную к секции линкера
-extern volatile SharedMemory_t shared_data __attribute__((section(".sram4_shared_section")));
+extern volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
 
 #endif
