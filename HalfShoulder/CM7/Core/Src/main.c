@@ -154,7 +154,7 @@ Error_Handler();
 /* USER CODE END Boot_Mode_Sequence_2 */
 
   /* USER CODE BEGIN SysInit */
-
+__disable_irq();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -171,6 +171,7 @@ Error_Handler();
 
 // Назначить таймерам потоки DMA и адреса буферов. Запуск основного автомата здесь.
   DMA_DataGrabber_Init();
+  __enable_irq();
   /* USER CODE END 2 */
 
   /* Infinite loop */

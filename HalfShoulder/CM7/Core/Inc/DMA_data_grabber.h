@@ -22,7 +22,7 @@
 // Начальный импульс + 12 отсчётов + пауза + 12 отсчётов. Это худший сценарий
 // Будут вычислены как положительные так и отрицательные импульсы. Информацию несут только длительности положительных.
 // Макс буфер для этого * 2 чтобы поймать паузу
-#define DMA_RAW_BUF_SIZE	(2 * (1 + PULSES_IN_BURST + 1 + PULSES_IN_BURST))
+#define DMA_RAW_BUF_SIZE	64		//(2 * (1 + PULSES_IN_BURST + 1 + PULSES_IN_BURST)) округляем до 64
 #define TOTAL_BUFF_SIZE		(TOTAL_CHANNELS * DMA_RAW_BUF_SIZE)
 
 typedef struct {

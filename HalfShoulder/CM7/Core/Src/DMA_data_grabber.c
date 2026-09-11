@@ -78,6 +78,8 @@ void DMA_DataGrabber_Init(void)
         uint32_t addr_buf0 = (uint32_t)&dma_buffers[0][ch_idx * DMA_RAW_BUF_SIZE];
         uint32_t addr_buf1 = (uint32_t)&dma_buffers[1][ch_idx * DMA_RAW_BUF_SIZE];
 
+
+
         // Старт через HAL (он настраивает внутренности таймера и связку с DMA)
         if (HAL_TIM_IC_Start_DMA(htim, tim_channel, (uint32_t*)addr_buf0, DMA_RAW_BUF_SIZE) != HAL_OK) {
             Error_HAL_TIM_IC_Start_DMA++; continue;
@@ -103,20 +105,20 @@ void DMA_DataGrabber_Init(void)
         // В режиме DBM: TCIE отвечает за буфер M1, HTIE отвечает за буфер M0
         stream->CR |= (DMA_SxCR_TCIE | DMA_SxCR_HTIE | DMA_SxCR_TEIE);
 
-        // --- ПАРАНОИДАЛЬНАЯ ПРАВКА №2 ---
-        // Полностью очищаем ВСЕ флаги прерываний данного стрима перед запуском
-        // (Используем макрос HAL, который сбрасывает TC, HT, TE, DME флагов)
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TC_FLAG_INDEX(hdma));
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_HT_FLAG_INDEX(hdma));
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TE_FLAG_INDEX(hdma));
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_GI_FLAG_INDEX(hdma));
+        // --- ПРИНУДИТЕЛЬНОЕ ВЫКЛЮЧЕНИЕ FIFO (ПЕРЕХОД В DIRECT MODE) ---
+        // Сбрасываем бит DMDIS (бит 2), чтобы включить Direct Mode.
+        // При этом очищаем биты прерывания ошибки FIFO (FEIE), чтобы они не спамили.
+        stream->FCR &= ~(DMA_SxFCR_DMDIS | DMA_SxFCR_FEIE);
 
-        // --- ПАРАНОИДАЛЬНАЯ ПРАВКА №3 ---
-        // УДАЛЕНО: HAL_NVIC_DisableIRQ(dma_irq);
-        // Прерывания в NVIC должны остаться включенными, чтобы M7 заходил в ISR!
+        // Полностью очищаем ВСЕ флаги прерываний данного стрима перед запуском для STM32H7
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TC_FLAG_INDEX(hdma)); // Очистка Transfer Complete
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_HT_FLAG_INDEX(hdma)); // Очистка Half Transfer
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TE_FLAG_INDEX(hdma)); // Очистка Transfer Error
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_FE_FLAG_INDEX(hdma)); // Очистка FIFO Error (Специфично для H7)
 
         // Запуск стрима DMA
         __HAL_DMA_ENABLE(hdma);
+
     }
 
     // Активируем сами таймеры после полной настройки DMA каналов

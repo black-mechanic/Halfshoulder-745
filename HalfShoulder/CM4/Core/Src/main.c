@@ -26,7 +26,6 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <string.h>
-#include "Received_values_parser.h"
 #include "SPI_Service.h"
 #include "UART_service.h"
 /* USER CODE END Includes */
@@ -61,13 +60,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-DMA_TypeDef*        fast_dma_base[TOTAL_CHANNELS];	// Порядок каналов DMA соответствует порядку таймеров в capture_map
-uint32_t            fast_stream_num[TOTAL_CHANNELS]; // Вычисление для DMA_Stream_TypeDef
-uint32_t            fast_tc_flag_mask[TOTAL_CHANNELS];	// Маска флага TC (Transfer Complete) для регистров LISR/HISR
-DMA_Stream_TypeDef* fast_stream_ptr[TOTAL_CHANNELS];
-uint32_t*           fast_buf0_ptr[TOTAL_CHANNELS];
-uint32_t*           fast_buf1_ptr[TOTAL_CHANNELS];
-volatile uint32_t ch_idx;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -124,7 +117,7 @@ int main(void)
   /* USER CODE END Init */
 
   /* USER CODE BEGIN SysInit */
-  MX_DMA_Init();
+
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -141,131 +134,17 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  uint32_t missed_requests_counter[16] = {0};
-  memset(missed_requests_counter, 0, sizeof(missed_requests_counter));
-  ch_idx = 0;
+
   TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-  //TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
-
-  // Массив флагов: какой буфер на каждом канале был УСПЕШНО обработан последним.
-  // Инициализируем значением 2 (это значит "еще ничего не обрабатывали",
-  // чтобы автомат корректно подхватил любое начальное состояние DMA).
-  uint8_t last_processed_buf[16] = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
-
-  static uint32_t last_ndtr_val[16] = {0};			// следит за физическим движением данных внутри полубуфера.
-  static uint32_t channel_silent_counter[16] = {0};	// считает время «тишины» датчика.
-  static uint32_t last_ct_val[16] = {0};			// страхует от идеального совпадения NDTR при быстром круговом заполнении памяти.
 
   while (1)
   {
-      volatile DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
-      uint32_t current_ndtr = stream->NDTR;
-      uint32_t current_ct   = (stream->CR & DMA_SxCR_CT) ? 1U : 0U;
-
-      // ЖЕСТКИЙ ФИЛЬТР ПОД ПЕРИОД 15 мкСек:
-      // Канал считается заклинившим, только если и NDTR, и целевой буфер CT абсолютно неподвижны
-      if (current_ndtr == last_ndtr_val[ch_idx] && current_ct == last_ct_val[ch_idx])
-      {
-    	  // Порог 100 заходов гарантирует окно ожидания >200 мкСек на -O2.
-          // Если датчик выдает импульсы, за это время DMA обязан был переключить CT минимум 3 раза.
-          if (channel_silent_counter[ch_idx] < 100U)
-          {
-              channel_silent_counter[ch_idx]++;
-          }else{
-              // [АВАРИЯ]: Канал выключен (фронтов нет).
-              // Принудительно выравниваем стейт буфера под текущий застывший таргет DMA,
-              // чтобы когда ячейку включат, мы начали приём со свежего кадра, а не с архива.
-              last_processed_buf[ch_idx] = current_ct;
-              // Быстро уходим, сохраняя процессорное время для остальных 15 каналов!
-              ch_idx = (ch_idx + 1) & 0x0FU;
-              continue;
-          }
-      }else{
-           // Канал живой: зафиксировано движение NDTR или переключение полубуферов!
-		   channel_silent_counter[ch_idx] = 0;
-		   last_ndtr_val[ch_idx] = current_ndtr;
-		   last_ct_val[ch_idx]   = current_ct;
-      }
-
-      // СНАПШОТ 1: Читаем аппаратные регистры в локальные переменные за один миг
-      uint32_t ndtr_before = current_ndtr; // Сколько ОСТАЛОСЬ записать в текущий буфер (от 52 до 1) [RM0399]
-      uint32_t ct_before   = current_ct; // Куда DMA пишет СЕЙЧАС (0 или 1) [RM0399]
-
-      // Логика определения готовности:
-      // Если DMA сейчас пишет в Буфер 1 (ct_before == 1), значит Буфер 0 уже гарантированно ЗАПОЛНЕН.
-      // Мы имеем право его обработать, ТОЛЬКО если мы не обрабатывали его на прошлом шаге (last_processed_buf != 0).
-      if (ct_before == 1U && last_processed_buf[ch_idx] != 0)
-      {
-          // ПРЕДОХРАНИТЕЛЬ: Проверяем, сколько времени у нас осталось.
-          // DMA пишет в Буфер 1. Если ndtr_before > 15 (из 52), значит DMA только начал
-          // заполнять Буфер 1, и у нас есть куча времени (минимум 20-25 мкс), чтобы безопасно прочитать Буфер 0.
-          // Если ndtr_before <= 15, мы критически опоздали! DMA уже у конца Буфера 1,
-          // и сейчас переключится обратно на Буфер 0. Читать Буфер 0 СМЕРТЕЛЬНО ОПАСНО (будет коллизия).
-          if (ndtr_before > 15U)
-          {
-              // Легально чистим регистр флагов (сбрасываем TC, чтобы он не копился)
-              DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
-              uint32_t stream_num   = fast_stream_num[ch_idx];
-              uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
-              if (stream_num < 4U) dma_base->LIFCR = tc_mask; else dma_base->HIFCR = tc_mask;
-
-              // ---- ОБРАБОТКА БУФЕРА 0 ----
-              UT_Process_PW_Data(fast_buf0_ptr[ch_idx], ch_idx);
-              // ----------------------------
-
-              // СНАПШОТ 2: Проверяем, не наступил ли DMA нам на пятки за время обработки
-              uint32_t cr_after = stream->CR;
-              uint32_t ct_after = (cr_after & DMA_SxCR_CT) ? 1U : 0U;
-
-              // Если пока мы читали Буфер 0, DMA остался в Буфере 1 (синхронизация не нарушена)
-              if (ct_after == 1U)
-              {
-                  last_processed_buf[ch_idx] = 0; // Фиксируем успех для Буфера 0
-              }
-              // Если ct_after стал равен 0 — значит произошла жесткая гонка шины,
-              // данные затерты. Мы просто НЕ обновляем флаг last_processed_buf.
-          }
-          else
-          {
-              // Мы опоздали. Чтобы не заклинить автомат, насильно переключаем стейт,
-              // как будто мы его обработали (жертвуем этим пакетом ради свежести следующих)
-              last_processed_buf[ch_idx] = 0;
-          }
-      }
-      // Логика для противоположного буфера:
-      // Если DMA сейчас пишет в Буфер 0 (ct_before == 0), значит Буфер 1 гарантированно ЗАПОЛНЕН.
-      else if (ct_before == 0U && last_processed_buf[ch_idx] != 1)
-      {
-          // Проверяем запас времени в Буфере 0
-          if (ndtr_before > 15U)
-          {
-              DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
-              uint32_t stream_num   = fast_stream_num[ch_idx];
-              uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
-              if (stream_num < 4U) dma_base->LIFCR = tc_mask; else dma_base->HIFCR = tc_mask;
-
-              // ---- ОБРАБОТКА БУФЕРА 1 ----
-              UT_Process_PW_Data(fast_buf1_ptr[ch_idx], ch_idx);
-              // ----------------------------
-
-              uint32_t cr_after = stream->CR;
-              uint32_t ct_after = (cr_after & DMA_SxCR_CT) ? 1U : 0U;
-
-              if (ct_after == 0U)
-              {
-                  last_processed_buf[ch_idx] = 1; // Фиксируем успех для Буфера 1
-              }
-          }
-          else
-          {
-              // Опоздали, сбрасываем этот шаг
-              last_processed_buf[ch_idx] = 1;
-          }
-      }
-
-      // Круговой инкремент канала (0..15)
-      ch_idx = (ch_idx + 1) & 0x0FU;
+	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+	  HAL_Delay(1000);
+	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+	  HAL_Delay(1000);
   }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
