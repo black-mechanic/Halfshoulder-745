@@ -31,20 +31,14 @@ typedef struct {
     uint8_t dma_id;             // Индекс в массиве hdma[] (например, TIM_DMA_ID_CC1)
 } CaptureMap_t;
 
-// Двойные локальные буферы для "сырых" данных всех 16 каналов
-extern uint32_t dma_buffer0[TOTAL_BUFF_SIZE];
-extern uint32_t dma_buffer1[TOTAL_BUFF_SIZE];
-
 // Карта соответствия каналов таймеров каналам DMA. 16 каналов
 extern const CaptureMap_t capture_map[TOTAL_CHANNELS];
+// Двойные локальные буферы для "сырых" данных всех 16 каналов
+extern uint32_t dma_buffers[2][TOTAL_BUFF_SIZE];
+
 
 extern void DMA_DataGrabber_Init(void);
-//--------------------------------
-
-void Init_fast_DMA_cache(void);
-
-
-void UT_Process_PW_Data(uint32_t* buff, uint32_t channel);
+// Собственны полезный memset когда стандартный не работает
 void volatile_memset32(volatile uint32_t* dst, uint32_t val, uint32_t count);
 
 

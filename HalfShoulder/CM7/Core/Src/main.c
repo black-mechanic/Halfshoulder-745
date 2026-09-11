@@ -166,12 +166,11 @@ Error_Handler();
   MX_TIM5_Init();
   MX_TIM8_Init();
   /* USER CODE BEGIN 2 */
-
-  DMA_DataGrabber_Init();
-
+// Заполнить LUT таблицу для декодирования длительностей захваченных импульсов в биты
   Init_parser_mechanisms();
-//  uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
-  uint32_t c_counter = 0;
+
+// Назначить таймерам потоки DMA и адреса буферов. Запуск основного автомата здесь.
+  DMA_DataGrabber_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -179,31 +178,15 @@ Error_Handler();
   HAL_Delay(500);
   while (1)
   {
-	  //TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
-	  M7_Process_Shared_Data();	// Занимает около 1 мкСек
-	  //TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
+	  TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
+	  HAL_Delay(1000);
+	  TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
+	  HAL_Delay(1000);
+	  __WFI();
 
-  // Вывод в лог (UART) для контроля
-//	  if(c_counter > 40){
-//		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-//		  Logout_Channels_Data(meas_cells);
-//		  c_counter = 0;
-//		  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-//	  }else{
-//		  c_counter++;
-//	  }
+  /* USER CODE END WHILE */
 
-	  //Update_TX_Packet_Data();
-	  //M7_SPI2_Master_Send_Packet();
-
-	  //Send_SPI_Packet();
-
-	  delay_us_test(5);	// сейчас даёт около 35 uS
-
-
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
+  /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
 }

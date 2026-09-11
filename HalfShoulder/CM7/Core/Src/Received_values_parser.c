@@ -7,22 +7,21 @@
 
 #include "main.h"
 #include <string.h>
-#include "Received_values_parser.h"
 #include "shared_mem.h"
+#include "Received_values_parser.h"
+#include "DMA_data_grabber.h"
 
-
-uint8_t delta_to_bits_lut[256];
-
-// Выделим буферы в некэшируемой области
-__attribute__((section(".RAM_D2_DMA"))) volatile CellState_t meas_cells[16] = {0};
 
 // Это область специально организованная так чтобы использовать эти переменные из обоих ядер
 // Никакие режимы компиляции не ломают их адресное расположение
 volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
 
+uint32_t overrun_m7_counters[TOTAL_CHANNELS] = {0};
 
 // LUT таблица. Индекс — это значение дельты. На выходе — 2 бита (0..3).
 // Заполняется один раз при старте M7.
+uint8_t delta_to_bits_lut[256];
+
 void Init_parser_mechanisms(void)
 {
 //Init delta LUT
@@ -32,118 +31,89 @@ void Init_parser_mechanisms(void)
         else if (d >= 66 && d < 86) delta_to_bits_lut[d] = 0x02; // 10b
         else                        delta_to_bits_lut[d] = 0x03; // 11b (или дефолт)
     }
+}
 
-    // Такие сложности чтобы убедить компилятор не бояться volatile
-    memset((void*)(uintptr_t)meas_cells, 0, sizeof(meas_cells));
+#pragma GCC push_options
+#pragma GCC optimize ("O3") // Включаем максимальную скорость и развертывание циклов
+__attribute__((section(".RamFunc")))
+// Мы определили, что half == 0 — это строго M0AR (Пинг), а half == 1 — это строго M1AR (Понг),
+// адресация внутри функции обработки пачки на M7 должна жестко это отражать:
+void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
+{
+	// 1. Вычисляем указатель на сырые данные ТОЛЬКО для этого канала и этой половины
+	uint32_t* ch_raw_data = &dma_buffers[half][ch * DMA_RAW_BUF_SIZE];
 
-    for(uint16_t i = 0; i < 16; i++){
-    	meas_cells[i].Indx = i;
+// Число импульсов таймера на частоте 200МГц для длительности паузы 3.5мкСек ~700
+	int16_t pause_idx = -1;     // Если не нашли, то -1
+	const uint32_t pause_valid_threshold = 700U; // Порог обнаружения паузы
+	const uint32_t pause_delta = 100U;			// Максимальная пауза 800
+
+	const uint32_t pulse_valid_threshold = 195U; // Порог обнаружения периода
+	const uint32_t pulse_delta = 10U;			// Максимально для периода 205
+
+	// 2. Ищем первую паузу в этой пачке
+	for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+	{
+		uint32_t pause = ch_raw_data[i + 1] - ch_raw_data[i];
+		if ((uint32_t)(pause - pause_valid_threshold) <= pause_delta)	// Соглашаемся с погрешностью от 700 до 800 импульсов
+		{
+			pause_idx = i + 1; // Позиция, откуда начинаются полезные данные
+			break;             // МГНОВЕННО выходим из цикла поиска! Пауза найдена!
+		}
+	}
+	// Если буфер докрутился до конца, но паузу мы так и не встретили (шум или оборванный кадр)
+	if (pause_idx == -1){ return; }	// Выходим из прерывания этого канала, применяя парадигму Drop Old
+
+	// Проверяем, помещаются ли физически 12 импульсов (24 отсчета фронтов/спадов) в оставшуюся часть буфера после найденной паузы
+	if ((pause_idx + 24) > DMA_RAW_BUF_SIZE){ return;}	// Полезные данные обрезаны концом буфера. Выбрасываем кадр (Drop Old)
+
+//	TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
+
+    // 3. Декодируем 12 импульсов в 3 байта
+    uint8_t decoded_bytes[4] = {ch, 0, 0, 0};
+
+    uint32_t R_edge = ch_raw_data[pause_idx];
+    for (int p = 0; p < 11; p++)	// В цикле крутим на 1 пару меньше т.к. последняя пара не полная и не даёт проверку на 200
+    {
+    	uint32_t Next_R_edge = ch_raw_data[pause_idx + (p * 2) + 2];
+
+    	if((uint32_t)((Next_R_edge - R_edge) - pulse_valid_threshold) > pulse_delta) { return;}	// Выходим из прерывания. В пакете испорченный импульс
+
+    	uint32_t F_edge = ch_raw_data[pause_idx + (p * 2) + 1];
+
+    	uint32_t PositivePulseLen = F_edge - R_edge;
+    	R_edge = Next_R_edge;	// Подготовка к следующей итерации
+
+    	// Мгновенное чтение из L1-кэша за 1 такт
+		uint32_t pulse_bits = delta_to_bits_lut[PositivePulseLen];
+
+		// --- МАГИЯ ОПТИМИЗАЦИИ ПОД CORTEX-M7 ---
+		// Компилятор превратит это в две быстрейшие инструкции: LSR и AND (всего 2 такта)
+		uint32_t byte_idx = p >> 2;			// p >> 2  — это p разделить на 4 (дает индексы байт: 0, 1, 2)
+		uint32_t bit_shift = (p & 3) * 2;	// p & 3   — это остаток от деления на 4 (дает 0, 1, 2, 3)
+		decoded_bytes[byte_idx+1] |= (pulse_bits << bit_shift);
+	}
+    uint32_t Last_F_edge = ch_raw_data[pause_idx + 23];
+    uint32_t LastPositivePulseLen = Last_F_edge - R_edge; // Спад(23) - Подъем(22)
+    uint32_t bits = delta_to_bits_lut[LastPositivePulseLen];
+    decoded_bytes[3] |= (bits << 6); // Импульс 11 -> Байт 3 (Temp)
+
+	// Неблокирующий атомарный выстрел в общую память обмена с M4
+	if (HAL_HSEM_Take(ch, 0) == HAL_OK)
+	{
+		*(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
+		__DSB(); // Выталкиваем транзакцию на системную шину из буферов записи ядра M7
+		HAL_HSEM_Release(ch, 0);
+	}
+    else
+    {
+        // Семафор занят ядром M4 (он как раз в эту микросекунду формирует SPI пакет).
+        // Срабатывает правило Drop Old: мы просто выходим.
+        // Данные обновятся при следующем прерывании этого же DMA.
+        overrun_m7_counters[ch]++;
     }
 }
 
-
-#pragma GCC push_options
-//#pragma GCC optimize ("O2")
-//// Атрибут noinline гарантирует, что компилятор не "встроит" её тело обратно в обычную main
-__attribute__((section(".RamFunc"), noinline))
-void M7_Process_Shared_Data(void)
-{
-	// Вместо сложного "угадывания" позиции M4, линейно проверяем флаги готовности
-	for(uint32_t safe_ch = 0; safe_ch < 16; safe_ch++)
-	{
-	// Проверяем, отдало ли ядро M4 нам этот канал
-		if (channel_ready[safe_ch] == 0) {
-			continue; // Данные еще не готовы или уже обработаны
-	    }
-		__DSB();
-		// ПАРАНОИДАЛЬНЫЙ ТЕСТ: Перепроверяем флаг готовности ЕЩЕ РАЗ.
-		// Если шина между D1 и D3 была в состоянии коллизии, это повторное чтение
-		// из SRAM4 создаст необходимый аппаратный зазор (Wait States) и гарантирует,
-		// что последующий доступ к data_ptr вернет 100% актуальные данные.
-		if (__builtin_expect((channel_ready[safe_ch] == 0), 0)) {
-			continue;
-		}
-		// Вычисляем позицию пачки в SRAM4
-		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3);
-		volatile uint32_t* data_ptr = &shared_chain[src_idx];
-
-		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Железобетонная копия в стек) ---
-		uint32_t error_accumulator = 0;
-		uint32_t Summ_accum = 0;
-
-		// Создаем локальный буфер в чистом стеке ядра M7 на 22 элемента
-		uint32_t local_pack[22];
-
-		// Копируем "напролом" 22 элемента из SRAM4 в стек процессора.
-		// Это атомарная и безопасная операция, компилятор не сможет запутаться в адресах.
-		for(uint32_t i = 0; i < 22; i++) {
-			local_pack[i] = data_ptr[i];
-		}
-
-		// Выполняем проверку 11 пар по фиксированному локальному массиву стека
-		for(uint32_t p = 0; p < 22; p += 2) {
-			uint32_t pair_sum = (data_ptr[p] + data_ptr[p + 1]) & 0xFFFFU;
-			Summ_accum += pair_sum;
-
-			// Используем стандартное, понятное дебагеру беззнаковое сравнение.
-			// Если пара вылетает за [197 ... 203], то условие (pair_sum - 197U) > 6U
-			// вернет 1, и мы запишем её в error_accumulator
-			if ((uint32_t)(pair_sum - 197U) > 6U) {
-				error_accumulator |= 1U;
-			}
-		}
-		// Финальное логическое сравнение. Порог 2150U (при норме 2200)
-		if (error_accumulator != 0 && Summ_accum > 2250U) {
-			TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin;
-			channel_ready[safe_ch] = 0;
-			__DSB();
-			continue;
-		}
-
-		// --- ШАГ 2: РАСКОДИРОВАНИЕ 3 БАЙТ ПО 12 НЕЧЕТНЫМ ОТСЧЕТАМ ---
-		// Нечетные индексы пачки: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23 (всего 12 штук)
-		// Каждые 4 нечетных отсчета формируют 1 байт (4 * 2 бита = 8 бит)
-
-		uint32_t byte0 = 0;
-		uint32_t byte1 = 0;
-		uint32_t byte2 = 0;
-
-		// Байт 0 (Отсчеты 1, 3, 5, 7)
-		byte0 |= (delta_to_bits_lut[data_ptr[0] & 0x3FFU]);
-		byte0 |= (delta_to_bits_lut[data_ptr[2] & 0x3FFU] << 2);
-		byte0 |= (delta_to_bits_lut[data_ptr[4] & 0x3FFU] << 4);
-		byte0 |= (delta_to_bits_lut[data_ptr[6] & 0x3FFU] << 6);
-
-		// Байт 1 (Отсчеты 9, 11, 13, 15)
-		byte1 |= (delta_to_bits_lut[data_ptr[8]  & 0x3FFU]);
-		byte1 |= (delta_to_bits_lut[data_ptr[10] & 0x3FFU] << 2);
-		byte1 |= (delta_to_bits_lut[data_ptr[12] & 0x3FFU] << 4);
-		byte1 |= (delta_to_bits_lut[data_ptr[14] & 0x3FFU] << 6);
-
-		// Байт 2 (Отсчеты 17, 19, 21, 23)
-		byte2 |= (delta_to_bits_lut[data_ptr[16] & 0x3FFU]);
-		byte2 |= (delta_to_bits_lut[data_ptr[18] & 0x3FFU] << 2);
-		byte2 |= (delta_to_bits_lut[data_ptr[20] & 0x3FFU] << 4);
-		byte2 |= (delta_to_bits_lut[data_ptr[22] & 0x3FFU] << 6);
-
-		// --- ШАГ 3: СОХРАНЕНИЕ ИЛИ ПЕРЕДАЧА РЕЗУЛЬТАТА ---
-		// Здесь 3 байта (byte0, byte1, byte2) готовы для этого канала (safe_ch).
-		// Можно сложить их в локальный массив результатов M7:
-
-		meas_cells[safe_ch].Udc = byte0;
-		meas_cells[safe_ch].AI_1 = byte1;
-		meas_cells[safe_ch].Temp = byte2;
-		// [КРИТИЧНО]: Сбрасываем флаг готовности.
-		// Теперь М4 знает, что М7 забрал данные, и канал можно писать по новой.
-		if(byte0 > 100) {
-			//TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin;
-			__NOP();
-		}
-		channel_ready[safe_ch] = 0;
-		__DSB();
-	}
-
-}
 #pragma GCC pop_options
 
 // 1. Сохраняем текущие настройки компилятора
