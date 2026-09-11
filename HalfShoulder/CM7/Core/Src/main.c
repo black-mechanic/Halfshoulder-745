@@ -185,9 +185,9 @@ __disable_irq();
 	  HAL_Delay(1000);
 	  __WFI();
 
-  /* USER CODE END WHILE */
+    /* USER CODE END WHILE */
 
-  /* USER CODE BEGIN 3 */
+    /* USER CODE BEGIN 3 */
   }
   /* USER CODE END 3 */
 }

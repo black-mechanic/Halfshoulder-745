@@ -19,6 +19,8 @@ volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), alig
 uint32_t overrun_m7_counters[TOTAL_CHANNELS] = {0};
 uint32_t overrun_lp_counters[TOTAL_CHANNELS] = {0};
 uint32_t overrun_bp_counters[TOTAL_CHANNELS] = {0};
+uint32_t channel_bp_counters[TOTAL_CHANNELS] = {0};
+uint32_t channel_bpause_counters[TOTAL_CHANNELS] = {0};
 
 // LUT таблица. Индекс — это значение дельты. На выходе — 2 бита (0..3).
 // Заполняется один раз при старте M7.
@@ -35,9 +37,9 @@ void Init_parser_mechanisms(void)
     }
 }
 
-//#pragma GCC push_options
-//#pragma GCC optimize ("O3") // Включаем максимальную скорость и развертывание циклов
-//__attribute__((section(".RamFunc")))
+#pragma GCC push_options
+#pragma GCC optimize ("O3") // Включаем максимальную скорость и развертывание циклов
+__attribute__((section(".RamFunc")))
 // Мы определили, что half == 0 — это строго M0AR (Пинг), а half == 1 — это строго M1AR (Понг),
 // адресация внутри функции обработки пачки на M7 должна жестко это отражать:
 void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
@@ -64,7 +66,9 @@ void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
 		}
 	}
 	// Если буфер докрутился до конца, но паузу мы так и не встретили (шум или оборванный кадр)
-	if (pause_idx == -1){ return; }	// Выходим из прерывания этого канала, применяя парадигму Drop Old
+	if (pause_idx == -1){
+		channel_bpause_counters[ch]++;
+		return; }	// Выходим из прерывания этого канала, применяя парадигму Drop Old
 
 	// Проверяем, помещаются ли физически 12 импульсов (24 отсчета фронтов/спадов) в оставшуюся часть буфера после найденной паузы
 	if ((pause_idx + 24) > DMA_RAW_BUF_SIZE){ return;}	// Полезные данные обрезаны концом буфера. Выбрасываем кадр (Drop Old)
@@ -77,13 +81,14 @@ void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
     uint32_t R_edge = ch_raw_data[pause_idx];
     for (int p = 0; p < 11; p++)	// В цикле крутим на 1 пару меньше т.к. последняя пара не полная и не даёт проверку на 200
     {
-    	uint32_t Next_R_edge = ch_raw_data[pause_idx + (p * 2) + 2];
+    	uint32_t Next_R_edge = (ch_raw_data[pause_idx + (p * 2) + 2]);
 
     	if((uint32_t)((Next_R_edge - R_edge) - pulse_valid_threshold) > pulse_delta) {
     		uint32_t bpulse = Next_R_edge - R_edge;
     		overrun_bp_counters[ch]++;
     		__NOP();
-    		return;}	// Выходим из прерывания. В пакете испорченный импульс
+    		return;
+    	}	// Выходим из прерывания. В пакете испорченный импульс
 
     	uint32_t F_edge = ch_raw_data[pause_idx + (p * 2) + 1];
 
@@ -111,9 +116,10 @@ void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
     uint32_t bits = delta_to_bits_lut[LastPositivePulseLen];
     decoded_bytes[3] |= (bits << 6); // Импульс 11 -> Байт 3 (Temp)
 
-    if(ch == 12){
+    if(ch == 2){
     	__NOP();
     }
+    channel_bp_counters[ch]++;
 	// Неблокирующий атомарный выстрел в общую память обмена с M4
 	if (HAL_HSEM_Take(ch, 0) == HAL_OK)
 	{
@@ -130,7 +136,7 @@ void Process_Single_Channel_DMA(uint8_t ch, uint8_t half)
     }
 }
 
-//#pragma GCC pop_options
+#pragma GCC pop_options
 
 // 1. Сохраняем текущие настройки компилятора
 #pragma GCC push_options

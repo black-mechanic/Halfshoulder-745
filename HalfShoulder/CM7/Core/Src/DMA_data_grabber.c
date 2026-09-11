@@ -108,7 +108,7 @@ void DMA_DataGrabber_Init(void)
         // --- ПРИНУДИТЕЛЬНОЕ ВЫКЛЮЧЕНИЕ FIFO (ПЕРЕХОД В DIRECT MODE) ---
         // Сбрасываем бит DMDIS (бит 2), чтобы включить Direct Mode.
         // При этом очищаем биты прерывания ошибки FIFO (FEIE), чтобы они не спамили.
-        stream->FCR &= ~(DMA_SxFCR_DMDIS | DMA_SxFCR_FEIE);
+        //stream->FCR &= ~(DMA_SxFCR_DMDIS | DMA_SxFCR_FEIE);
 
         // Полностью очищаем ВСЕ флаги прерываний данного стрима перед запуском для STM32H7
         __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TC_FLAG_INDEX(hdma)); // Очистка Transfer Complete

@@ -82,7 +82,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	HAL_Delay(1000);
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -113,7 +112,7 @@ int main(void)
   /* USER CODE BEGIN Init */
 
   /* Configure the system clock */
-  SystemCoreClockUpdate();
+
   /* USER CODE END Init */
 
   /* USER CODE BEGIN SysInit */
@@ -127,7 +126,7 @@ int main(void)
   MX_CRC_Init();
   /* USER CODE BEGIN 2 */
 
-
+  HAL_Delay(1000);
 
   /* USER CODE END 2 */
 
