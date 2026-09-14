@@ -8,10 +8,9 @@
 #ifndef INC_RECEIVED_VALUES_PARSER_H_
 #define INC_RECEIVED_VALUES_PARSER_H_
 
-extern uint32_t overrun_m7_counters[TOTAL_CHANNELS];
-
 void Init_parser_mechanisms(void);
-void Process_Single_Channel_DMA(uint8_t ch, uint8_t half);
+void Process_Single_Channel_DMA_16(uint8_t ch, uint8_t local_ch);
+void Process_Single_Channel_DMA_32(uint8_t ch, uint8_t local_ch);
 
 
 

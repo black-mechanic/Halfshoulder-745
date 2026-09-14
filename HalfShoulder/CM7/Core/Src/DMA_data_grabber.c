@@ -13,32 +13,36 @@
 #include "DMA_data_grabber.h"
 #include "Received_values_parser.h"
 
-// Память под буферы DMA:
-__attribute__((section(".DMA_SRAM3"), aligned(4))) uint32_t dma_buffers[2][TOTAL_BUFF_SIZE];
+// Буферы для 32-битных таймеров (TIM2, TIM5)
+__attribute__((section(".DMA_SRAM3"), aligned(4))) uint32_t dma_buffers_32[TOTAL_CHANNELS_32][DMA_RAW_BUF_SIZE];
+
+// Буферы для 16-битных таймеров (TIM3, TIM4, TIM8) — ЭКОНОМИЯ ПАМЯТИ В 2 РАЗА!
+__attribute__((section(".DMA_SRAM3"), aligned(2))) uint16_t dma_buffers_16[TOTAL_CHANNELS_16][DMA_RAW_BUF_SIZE];
+
 
 // Карта соответствия каналов таймеров каналам DMA. 16 каналов
 const CaptureMap_t capture_map[TOTAL_CHANNELS] = {
-    // Канал 0..3 TIM2
+    // // Канал 0..3 TIM2 (32 бита)
     { &htim2, TIM_CHANNEL_1, TIM_DMA_ID_CC1 },
     { &htim2, TIM_CHANNEL_2, TIM_DMA_ID_CC2 },
     { &htim2, TIM_CHANNEL_3, TIM_DMA_ID_CC3 },
     { &htim2, TIM_CHANNEL_4, TIM_DMA_ID_CC4 },
 
-    // Канал 4..7 TIM3
+	// Канал 4..7 TIM3 (16 бит)
     { &htim3, TIM_CHANNEL_1, TIM_DMA_ID_CC1 },
     { &htim3, TIM_CHANNEL_2, TIM_DMA_ID_CC2 },
     { &htim3, TIM_CHANNEL_3, TIM_DMA_ID_CC3 },
     { &htim3, TIM_CHANNEL_4, TIM_DMA_ID_CC4 },
 
-    // Канал 8..10 TIM4 без четвертого канала!
+	// Канал 8..10 TIM4 (16 бит) без четвертого канала!
     { &htim4, TIM_CHANNEL_1, TIM_DMA_ID_CC1 },
     { &htim4, TIM_CHANNEL_2, TIM_DMA_ID_CC2 },
     { &htim4, TIM_CHANNEL_3, TIM_DMA_ID_CC3 },
 
-    // Канал 11 (НАШ НОВЫЙ TIM8_CH1 взамен дефектного)
+	// Канал 11 TIM8 (16 бит) взамен дефектного TIM4 CHANNEL 4
     { &htim8, TIM_CHANNEL_1, TIM_DMA_ID_CC1 }, // Индекс dma_id для CH1 всегда 0
 
-    // Канал 12..15 TIM5
+	// Канал 12..15 TIM5 (32 бита)
     { &htim5, TIM_CHANNEL_1, TIM_DMA_ID_CC1 },
     { &htim5, TIM_CHANNEL_2, TIM_DMA_ID_CC2 },
     { &htim5, TIM_CHANNEL_3, TIM_DMA_ID_CC3 },
@@ -49,15 +53,28 @@ const CaptureMap_t capture_map[TOTAL_CHANNELS] = {
 uint32_t Error_DMA_HandleTypeDef = 0;
 uint32_t Error_HAL_TIM_IC_Start_DMA = 0;
 
+
 void DMA_DataGrabber_Init(void)
 {
-    // 1. Обнуляем сырые буферы в DMA-памяти
-    memset(dma_buffers, 0, sizeof(dma_buffers));
+	__HAL_RCC_HSEM_CLK_ENABLE();
+	// 2. Очищаем все 16 каналов семафоров от стартового мусора.
+	// Если семафор был заперт до старта, эта команда принудительно его откроет.
+	for (uint8_t ch = 0; ch < 16; ch++)
+	{
+		HAL_HSEM_Release(ch, 0); // 0 — Process ID
+	}
+    // 1. Обнуляем сырые буферы в DMA-памяти (оба массива раздельно)
+    memset(dma_buffers_32, 0, sizeof(dma_buffers_32));
+    memset(dma_buffers_16, 0, sizeof(dma_buffers_16));
 
     // 2. Инициализируем структуру обмена в SRAM4 (0x38000000)
     memset((void*)&shared_data, 0, sizeof(shared_data));
 
-    // Один элегантный цикл по карте каналов
+    // Инициализируем локальные счетчики индексов для раздельных буферов
+    uint8_t local_idx_32 = 0;
+    uint8_t local_idx_16 = 0;
+
+    // Один элегантный цикл по вашей ПРЕЖНЕЙ неизменной карте каналов
     for (int ch_idx = 0; ch_idx < TOTAL_CHANNELS; ch_idx++)
     {
         TIM_HandleTypeDef* htim = capture_map[ch_idx].htim;
@@ -74,88 +91,110 @@ void DMA_DataGrabber_Init(void)
         // Сбрасываем стейт для обхода блокировок HAL
         htim->State = HAL_TIM_STATE_READY;
 
-        // Рассчитываем адреса буферов
-        uint32_t addr_buf0 = (uint32_t)&dma_buffers[0][ch_idx * DMA_RAW_BUF_SIZE];
-        uint32_t addr_buf1 = (uint32_t)&dma_buffers[1][ch_idx * DMA_RAW_BUF_SIZE];
+        // Автоматически определяем разрядность "на лету" без лишних членов структуры
+        uint8_t is_32bit = (htim->Instance == TIM2 || htim->Instance == TIM5) ? 1 : 0;
 
+        // Рассчитываем адрес буфера и фиксируем текущий локальный индекс
+        uint32_t addr_buf = 0;
+        if (is_32bit) {
+            addr_buf = (uint32_t)&dma_buffers_32[local_idx_32];
+        } else {
+            addr_buf = (uint32_t)&dma_buffers_16[local_idx_16];
+        }
 
+        // Блокируем прерывания на время деликатной настройки регистров (Паранойя №1)
+        __disable_irq();
 
-        // Старт через HAL (он настраивает внутренности таймера и связку с DMA)
-        if (HAL_TIM_IC_Start_DMA(htim, tim_channel, (uint32_t*)addr_buf0, DMA_RAW_BUF_SIZE) != HAL_OK) {
+        // Старт через HAL (настройка DMAMUX и базовой логики таймера)
+        if (HAL_TIM_IC_Start_DMA(htim, tim_channel, (uint32_t*)addr_buf, DMA_RAW_BUF_SIZE) != HAL_OK) {
+            __enable_irq();
             Error_HAL_TIM_IC_Start_DMA++; continue;
         }
 
-        // Врезка Double Buffer Mode (DBM)
+        // Врезка ручной конфигурации Single-Shot (Normal Mode) поверх настроек HAL
         __HAL_DMA_DISABLE(hdma);
         while(stream->CR & DMA_SxCR_EN); // Ждем физического выключения стрима
 
-        stream->M0AR = addr_buf0; // Буфер 0 (Пинг)
-        stream->M1AR = addr_buf1; // Буфер 1 (Понг)
+        stream->M0AR = addr_buf;
 
-        // Включаем DBM и режим Circular
-        stream->CR |= (DMA_SxCR_DBM | DMA_SxCR_CIRC);
-        stream->CR &= ~DMA_SxCR_DIR; // Направление: Peripheral-to-Memory
+        uint32_t cr_tmp = stream->CR;
+        uint32_t fcr_tmp = stream->FCR;
 
-        // Фиксируем разрядность шины 32x32 бит (унификация)
-        stream->CR &= ~(DMA_SxCR_MSIZE | DMA_SxCR_PSIZE);
-        stream->CR |= (DMA_SxCR_MSIZE_1 | DMA_SxCR_PSIZE_1);
+        // Переводим в Normal Mode (Single-Shot)
+        cr_tmp &= ~DMA_SxCR_DBM;
+        cr_tmp &= ~DMA_SxCR_CIRC;
+        cr_tmp &= ~DMA_SxCR_DIR;
 
-        // --- ПАРАНОИДАЛЬНАЯ ПРАВКА №1 ---
-        // Разрешаем прерывания от DMA по заполнению буферов M0 и M1 в самом контроллере DMA
-        // В режиме DBM: TCIE отвечает за буфер M1, HTIE отвечает за буфер M0
-        stream->CR |= (DMA_SxCR_TCIE | DMA_SxCR_HTIE | DMA_SxCR_TEIE);
+        // В памяти данные всегда хранятся как Word (32 бита), так как это стандарт для M7
+        cr_tmp &= ~(DMA_SxCR_MSIZE | DMA_SxCR_PSIZE | DMA_SxCR_PBURST | DMA_SxCR_MBURST);
+        cr_tmp |= DMA_SxCR_MSIZE_1;
 
-        // --- ПРИНУДИТЕЛЬНОЕ ВЫКЛЮЧЕНИЕ FIFO (ПЕРЕХОД В DIRECT MODE) ---
-        // Сбрасываем бит DMDIS (бит 2), чтобы включить Direct Mode.
-        // При этом очищаем биты прерывания ошибки FIFO (FEIE), чтобы они не спамили.
-        //stream->FCR &= ~(DMA_SxFCR_DMDIS | DMA_SxFCR_FEIE);
+        // Настройка разрядности периферии и FIFO на основании вычисленного типа таймера
+        if (is_32bit)
+        {
+            cr_tmp |= DMA_SxCR_PSIZE_1;   // PSIZE = Word (32 бита)
+            fcr_tmp &= ~DMA_SxFCR_DMDIS;  // DMDIS = 0 -> Direct Mode (FIFO Выключен)
+            fcr_tmp &= ~DMA_SxFCR_FEIE;
 
-        // Полностью очищаем ВСЕ флаги прерываний данного стрима перед запуском для STM32H7
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TC_FLAG_INDEX(hdma)); // Очистка Transfer Complete
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_HT_FLAG_INDEX(hdma)); // Очистка Half Transfer
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TE_FLAG_INDEX(hdma)); // Очистка Transfer Error
-        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_FE_FLAG_INDEX(hdma)); // Очистка FIFO Error (Специфично для H7)
+            local_idx_32++; // Инкрементируем счетчик 32-битных буферов для следующего шага
+        }
+        else
+        {
+            cr_tmp |= DMA_SxCR_PSIZE_0;   // PSIZE = Half-Word (16 бит)
+            fcr_tmp |= DMA_SxFCR_DMDIS;   // DMDIS = 1 -> Включаем FIFO
+            fcr_tmp &= ~DMA_SxFCR_FTH;
+            fcr_tmp |= (DMA_SxFCR_FTH_0 | DMA_SxFCR_FTH_1); // Порог FULL (4 слова)
+            fcr_tmp |= DMA_SxFCR_FEIE;    // Разрешаем прерывание ошибки FIFO
 
-        // Запуск стрима DMA
+            local_idx_16++; // Инкрементируем счетчик 16-битных буферов
+        }
+
+        // Настраиваем прерывания: строго по финишу 64 отсчетов кадра (TCIE)
+        cr_tmp &= ~DMA_SxCR_HTIE;
+        cr_tmp |= (DMA_SxCR_TCIE | DMA_SxCR_TEIE);
+
+        stream->CR = cr_tmp;
+        stream->FCR = fcr_tmp;
+
+        // Чистим все аппаратные флаги прерываний от стартового шума ног
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TC_FLAG_INDEX(hdma));
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_HT_FLAG_INDEX(hdma));
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_TE_FLAG_INDEX(hdma));
+        __HAL_DMA_CLEAR_FLAG(hdma, __HAL_DMA_GET_FE_FLAG_INDEX(hdma));
+
+        // Включаем DMA обратно
         __HAL_DMA_ENABLE(hdma);
 
+        __enable_irq();
     }
 
     // Активируем сами таймеры после полной настройки DMA каналов
     for (int ch_idx = 0; ch_idx < TOTAL_CHANNELS; ch_idx++)
     {
         TIM_HandleTypeDef* htim = capture_map[ch_idx].htim;
-        htim->Instance->SR = 0;     // Сброс флагов таймера
-        __HAL_TIM_ENABLE(htim);     // Физический запуск счета
+
+        // Включаем аппаратный антидребезг (цифровой фильтр входов) на значение 0x3
+        htim->Instance->CCMR1 |= (TIM_CCMR1_IC1F_0 | TIM_CCMR1_IC1F_1 | TIM_CCMR1_IC2F_0 | TIM_CCMR1_IC2F_1);
+        htim->Instance->CCMR2 |= (TIM_CCMR1_IC1F_0 | TIM_CCMR1_IC1F_1 | TIM_CCMR1_IC2F_0 | TIM_CCMR1_IC2F_1);
+
+        htim->Instance->SR = 0;
+        __HAL_TIM_ENABLE(htim);
     }
 }
 
-// Младшая половина потоков
-void DMA1_Stream0_IRQHandler(void)
+//===========================================================================================
+//							Обработчики прерываний.
+//===========================================================================================
+void DMA1_Stream0_IRQHandler(void) // Имя стрима подставьте из dma.c
 {
-    // 1. Параноидально кэшируем регистры статуса DMA1 во внутренние регистры ядра (стек)
-    // Это защищает нас от изменения флагов железом, пока мы выполняем if-ы
-    uint32_t lisr = DMA1->LISR;	// Читаем строго LISR, так как это Stream 1
-    // Определяем ID канала, который привязан к этому стриму (для карты capture_map)
-    const uint8_t channel_id = 0;																	// ch_idx = 0
-    // 2. Проверяем флаг HTIF0 (Буфер M0 / Пинг полностью заполнился)
-    if (lisr & DMA_LISR_HTIF0)
-    {
-        // СНАЧАЛА сбрасываем флаг в железе, чтобы контроллер мог выставить его снова на следующем круге
-        DMA1->LIFCR = DMA_LIFCR_CHTIF0;
-        // Передаем в обработку буфер M0 (Пинг).
-        // В этот момент DMA УЖЕ автономно пишет в M1, поэтому буфер M0 полностью в нашем распоряжении!
-        Process_Single_Channel_DMA(channel_id, 0);
-    }
-    // 3. Проверяем флаг TCIF0 (Буфер M1 / Понг полностью заполнился)
+    uint32_t lisr = DMA1->LISR; // Если Stream 0..3 — читаем LISR, если 4..7 — HISR
     if (lisr & DMA_LISR_TCIF0)
     {
-        // СНАЧАЛА сбрасываем флаг в железе
         DMA1->LIFCR = DMA_LIFCR_CTCIF0;
-
-        // Передаем в обработку буфер M1 (Понг).
-        // В этот момент DMA УЖЕ пишет в M0.
-        Process_Single_Channel_DMA(channel_id, 1);
+        Process_Single_Channel_DMA_32(0, 0); // global_ch = 0, local_ch = 0
+        DMA1_Stream0->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->LIFCR = (DMA_LIFCR_CTCIF0 | DMA_LIFCR_CHTIF0 | DMA_LIFCR_CTEIF0);
+        DMA1_Stream0->CR |= DMA_SxCR_EN;
     }
     // 4. Параноидальный чек на ошибки шины или управления (Transfer Error)
 #ifdef DEBUG_DMA_ERRORS
@@ -172,95 +211,182 @@ void DMA1_Stream0_IRQHandler(void)
 void DMA1_Stream1_IRQHandler(void)
 {
     uint32_t lisr = DMA1->LISR;
-    if (lisr & DMA_LISR_HTIF1) { DMA1->LIFCR = DMA_LIFCR_CHTIF1; Process_Single_Channel_DMA(1, 0); }	// ch_idx = 1
-    if (lisr & DMA_LISR_TCIF1) { DMA1->LIFCR = DMA_LIFCR_CTCIF1; Process_Single_Channel_DMA(1, 1); }
+    if (lisr & DMA_LISR_TCIF1)
+    {
+        DMA1->LIFCR = DMA_LIFCR_CTCIF1;
+        Process_Single_Channel_DMA_32(1, 1); // global_ch = 1, local_ch = 1
+        DMA1_Stream1->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->LIFCR = (DMA_LIFCR_CTCIF1 | DMA_LIFCR_CHTIF1 | DMA_LIFCR_CTEIF1);
+        DMA1_Stream1->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA1_Stream2_IRQHandler(void)
 {
     uint32_t lisr = DMA1->LISR;
-    if (lisr & DMA_LISR_HTIF2) { DMA1->LIFCR = DMA_LIFCR_CHTIF2; Process_Single_Channel_DMA(2, 0); }
-    if (lisr & DMA_LISR_TCIF2) { DMA1->LIFCR = DMA_LIFCR_CTCIF2; Process_Single_Channel_DMA(2, 1); }
+    if (lisr & DMA_LISR_TCIF2)
+    {
+        DMA1->LIFCR = DMA_LIFCR_CTCIF2;
+        Process_Single_Channel_DMA_32(2, 2); // global_ch = 2, local_ch = 2
+        DMA1_Stream2->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->LIFCR = (DMA_LIFCR_CTCIF2 | DMA_LIFCR_CHTIF2 | DMA_LIFCR_CTEIF2);
+        DMA1_Stream2->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA1_Stream3_IRQHandler(void)
 {
     uint32_t lisr = DMA1->LISR;
-    if (lisr & DMA_LISR_HTIF3) { DMA1->LIFCR = DMA_LIFCR_CHTIF3; Process_Single_Channel_DMA(3, 0); }
-    if (lisr & DMA_LISR_TCIF3) { DMA1->LIFCR = DMA_LIFCR_CTCIF3; Process_Single_Channel_DMA(3, 1); }
+    if (lisr & DMA_LISR_TCIF3)
+    {
+        DMA1->LIFCR = DMA_LIFCR_CTCIF3;
+        Process_Single_Channel_DMA_32(3, 3); // global_ch = 3, local_ch = 3
+        DMA1_Stream3->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->LIFCR = (DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3);
+        DMA1_Stream3->CR |= DMA_SxCR_EN;
+    }
 }
-// Старшая половина потоков
 void DMA1_Stream4_IRQHandler(void)
 {
-    uint32_t hisr = DMA1->HISR; // Помним: Stream 4..7 читают HISR и пишут в HIFCR
-    if (hisr & DMA_HISR_HTIF4) { DMA1->HIFCR = DMA_HIFCR_CHTIF4; Process_Single_Channel_DMA(4, 0); }
-    if (hisr & DMA_HISR_TCIF4) { DMA1->HIFCR = DMA_HIFCR_CTCIF4; Process_Single_Channel_DMA(4, 1); }
+    uint32_t hisr = DMA1->HISR;
+    if (hisr & DMA_HISR_TCIF4)
+    {
+        DMA1->HIFCR = DMA_HIFCR_CTCIF4;
+        Process_Single_Channel_DMA_16(4, 0); // global_ch = 4, local_ch = 0
+        DMA1_Stream4->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->HIFCR = (DMA_HIFCR_CTCIF4 | DMA_HIFCR_CHTIF4 | DMA_HIFCR_CTEIF4 | DMA_HIFCR_CFEIF4);
+        DMA1_Stream4->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA1_Stream5_IRQHandler(void)
 {
-    uint32_t hisr = DMA1->HISR; // Помним: Stream 4..7 читают HISR и пишут в HIFCR
-    if (hisr & DMA_HISR_HTIF5) { DMA1->HIFCR = DMA_HIFCR_CHTIF5; Process_Single_Channel_DMA(5, 0); }
-    if (hisr & DMA_HISR_TCIF5) { DMA1->HIFCR = DMA_HIFCR_CTCIF5; Process_Single_Channel_DMA(5, 1); }
+    uint32_t hisr = DMA1->HISR;
+    if (hisr & DMA_HISR_TCIF5)
+    {
+        DMA1->HIFCR = DMA_HIFCR_CTCIF5;
+        Process_Single_Channel_DMA_16(5, 1); // global_ch = 5, local_ch = 1
+        DMA1_Stream5->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->HIFCR = (DMA_HIFCR_CTCIF5 | DMA_HIFCR_CHTIF5 | DMA_HIFCR_CTEIF5 | DMA_HIFCR_CFEIF5);
+        DMA1_Stream5->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA1_Stream6_IRQHandler(void)
 {
-    uint32_t hisr = DMA1->HISR; // Помним: Stream 4..7 читают HISR и пишут в HIFCR
-    if (hisr & DMA_HISR_HTIF6) { DMA1->HIFCR = DMA_HIFCR_CHTIF6; Process_Single_Channel_DMA(6, 0); }
-    if (hisr & DMA_HISR_TCIF6) { DMA1->HIFCR = DMA_HIFCR_CTCIF6; Process_Single_Channel_DMA(6, 1); }
+    uint32_t hisr = DMA1->HISR;
+    if (hisr & DMA_HISR_TCIF6)
+    {
+        DMA1->HIFCR = DMA_HIFCR_CTCIF6;
+        Process_Single_Channel_DMA_16(6, 2); // global_ch = 6, local_ch = 2
+        DMA1_Stream6->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->HIFCR = (DMA_HIFCR_CTCIF6 | DMA_HIFCR_CHTIF6 | DMA_HIFCR_CTEIF6 | DMA_HIFCR_CFEIF6);
+        DMA1_Stream6->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA1_Stream7_IRQHandler(void)
 {
-    uint32_t hisr = DMA1->HISR; // Помним: Stream 4..7 читают HISR и пишут в HIFCR
-    if (hisr & DMA_HISR_HTIF7) { DMA1->HIFCR = DMA_HIFCR_CHTIF7; Process_Single_Channel_DMA(7, 0); }
-    if (hisr & DMA_HISR_TCIF7) { DMA1->HIFCR = DMA_HIFCR_CTCIF7; Process_Single_Channel_DMA(7, 1); }
+    uint32_t hisr = DMA1->HISR;
+    if (hisr & DMA_HISR_TCIF7)
+    {
+        DMA1->HIFCR = DMA_HIFCR_CTCIF7;
+        Process_Single_Channel_DMA_16(7, 3); // global_ch = 7, local_ch = 3
+        DMA1_Stream7->NDTR = DMA_RAW_BUF_SIZE;
+        DMA1->HIFCR = (DMA_HIFCR_CTCIF7 | DMA_HIFCR_CHTIF7 | DMA_HIFCR_CTEIF7 | DMA_HIFCR_CFEIF7);
+        DMA1_Stream7->CR |= DMA_SxCR_EN;
+    }
 }
-// То же для потоков DMA2
 void DMA2_Stream0_IRQHandler(void)
 {
-    uint32_t lisr = DMA2->LISR;
-    if (lisr & DMA_LISR_HTIF0) { DMA2->LIFCR = DMA_LIFCR_CHTIF0; Process_Single_Channel_DMA(8, 0); } // ch_idx = 8
-    if (lisr & DMA_LISR_TCIF0) { DMA2->LIFCR = DMA_LIFCR_CTCIF0; Process_Single_Channel_DMA(8, 1); }
+    uint32_t lisr = DMA2->LISR; // Пересчитайте LISR/HISR в зависимости от реального номера Stream
+    if (lisr & DMA_LISR_TCIF0)
+    {
+        DMA2->LIFCR = DMA_LIFCR_CTCIF0;
+        Process_Single_Channel_DMA_16(8, 4); // global_ch = 8, local_ch = 4
+        DMA2_Stream0->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->LIFCR = (DMA_LIFCR_CTCIF0 | DMA_LIFCR_CHTIF0 | DMA_LIFCR_CTEIF0 | DMA_LIFCR_CFEIF0);
+        DMA2_Stream0->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA2_Stream1_IRQHandler(void)
 {
     uint32_t lisr = DMA2->LISR;
-    if (lisr & DMA_LISR_HTIF1) { DMA2->LIFCR = DMA_LIFCR_CHTIF1; Process_Single_Channel_DMA(9, 0); } // ch_idx = 9
-    if (lisr & DMA_LISR_TCIF1) { DMA2->LIFCR = DMA_LIFCR_CTCIF1; Process_Single_Channel_DMA(9, 1); }
+    if (lisr & DMA_LISR_TCIF1)
+    {
+        DMA2->LIFCR = DMA_LIFCR_CTCIF1;
+        Process_Single_Channel_DMA_16(9, 5); // global_ch = 9, local_ch = 5
+        DMA2_Stream1->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->LIFCR = (DMA_LIFCR_CTCIF1 | DMA_LIFCR_CHTIF1 | DMA_LIFCR_CTEIF1 | DMA_LIFCR_CFEIF1);
+        DMA2_Stream1->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA2_Stream2_IRQHandler(void)
 {
     uint32_t lisr = DMA2->LISR;
-    if (lisr & DMA_LISR_HTIF2) { DMA2->LIFCR = DMA_LIFCR_CHTIF2; Process_Single_Channel_DMA(10, 0); } // ch_idx = 10
-    if (lisr & DMA_LISR_TCIF2) { DMA2->LIFCR = DMA_LIFCR_CTCIF2; Process_Single_Channel_DMA(10, 1); }
+    if (lisr & DMA_LISR_TCIF2)
+    {
+        DMA2->LIFCR = DMA_LIFCR_CTCIF2;
+        Process_Single_Channel_DMA_16(10, 6); // global_ch = 10, local_ch = 6
+        DMA2_Stream2->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->LIFCR = (DMA_LIFCR_CTCIF2 | DMA_LIFCR_CHTIF2 | DMA_LIFCR_CTEIF2 | DMA_LIFCR_CFEIF2);
+        DMA2_Stream2->CR |= DMA_SxCR_EN;
+    }
 }
-void DMA2_Stream3_IRQHandler(void)
+void DMA2_Stream3_IRQHandler(void) // Обратите внимание: TIM8 обычно сидит на контроллере DMA2!
 {
-    uint32_t lisr = DMA2->LISR;
-    if (lisr & DMA_LISR_HTIF3) { DMA2->LIFCR = DMA_LIFCR_CHTIF3; Process_Single_Channel_DMA(11, 0); } // ch_idx = 11
-    if (lisr & DMA_LISR_TCIF3) { DMA2->LIFCR = DMA_LIFCR_CTCIF3; Process_Single_Channel_DMA(11, 1); }
+    uint32_t lisr = DMA2->LISR; // Читаем регистр контроллера DMA2!
+    if (lisr & DMA_LISR_TCIF3)
+    {
+        DMA2->LIFCR = DMA_LIFCR_CTCIF3;
+        Process_Single_Channel_DMA_16(11, 7); // global_ch = 11, local_ch = 7
+        DMA2_Stream3->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->LIFCR = (DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3 | DMA_LIFCR_CFEIF3);
+        DMA2_Stream3->CR |= DMA_SxCR_EN;
+    }
 }
-// Старшая половина потоков
-void DMA2_Stream4_IRQHandler(void)
+void DMA2_Stream4_IRQHandler(void) // Имя стрима подставьте из dma.c
 {
-    uint32_t hisr = DMA2->HISR;	// Читаем строго HISR, так как это Stream 4
-    if (hisr & DMA_HISR_HTIF4) { DMA2->HIFCR = DMA_HIFCR_CHTIF4; Process_Single_Channel_DMA(12, 0); } // ch_idx = 12
-    if (hisr & DMA_HISR_TCIF4) { DMA2->HIFCR = DMA_HIFCR_CTCIF4; Process_Single_Channel_DMA(12, 1); }
+    uint32_t hisr = DMA2->HISR;
+    if (hisr & DMA_HISR_TCIF4) // Пример для Stream 4 (или другого назначенного)
+    {
+        DMA2->HIFCR = DMA_HIFCR_CTCIF4;
+        Process_Single_Channel_DMA_32(12, 4); // global_ch = 12, local_ch = 4
+        DMA2_Stream4->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->HIFCR = (DMA_HIFCR_CTCIF4 | DMA_HIFCR_CHTIF4 | DMA_HIFCR_CTEIF4);
+        DMA2_Stream4->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA2_Stream5_IRQHandler(void)
 {
     uint32_t hisr = DMA2->HISR;
-    if (hisr & DMA_HISR_HTIF5) { DMA2->HIFCR = DMA_HIFCR_CHTIF5; Process_Single_Channel_DMA(13, 0); } // ch_idx = 13
-    if (hisr & DMA_HISR_TCIF5) { DMA2->HIFCR = DMA_HIFCR_CTCIF5; Process_Single_Channel_DMA(13, 1); }
+    if (hisr & DMA_HISR_TCIF5)
+    {
+        DMA2->HIFCR = DMA_HIFCR_CTCIF5;
+        Process_Single_Channel_DMA_32(13, 5); // global_ch = 13, local_ch = 5
+        DMA2_Stream5->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->HIFCR = (DMA_HIFCR_CTCIF5 | DMA_HIFCR_CHTIF5 | DMA_HIFCR_CTEIF5);
+        DMA2_Stream5->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA2_Stream6_IRQHandler(void)
 {
     uint32_t hisr = DMA2->HISR;
-    if (hisr & DMA_HISR_HTIF6) { DMA2->HIFCR = DMA_HIFCR_CHTIF6; Process_Single_Channel_DMA(14, 0); } // ch_idx = 14
-    if (hisr & DMA_HISR_TCIF6) { DMA2->HIFCR = DMA_HIFCR_CTCIF6; Process_Single_Channel_DMA(14, 1); }
+    if (hisr & DMA_HISR_TCIF6)
+    {
+        DMA2->HIFCR = DMA_HIFCR_CTCIF6;
+        Process_Single_Channel_DMA_32(14, 6); // global_ch = 14, local_ch = 6
+        DMA2_Stream6->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->HIFCR = (DMA_HIFCR_CTCIF6 | DMA_HIFCR_CHTIF6 | DMA_HIFCR_CTEIF6);
+        DMA2_Stream6->CR |= DMA_SxCR_EN;
+    }
 }
 void DMA2_Stream7_IRQHandler(void)
 {
     uint32_t hisr = DMA2->HISR;
-    if (hisr & DMA_HISR_HTIF7) { DMA2->HIFCR = DMA_HIFCR_CHTIF7; Process_Single_Channel_DMA(15, 0); } // ch_idx = 15
-    if (hisr & DMA_HISR_TCIF7) { DMA2->HIFCR = DMA_HIFCR_CTCIF7; Process_Single_Channel_DMA(15, 1); }
+    if (hisr & DMA_HISR_TCIF7)
+    {
+        DMA2->HIFCR = DMA_HIFCR_CTCIF7;
+        Process_Single_Channel_DMA_32(15, 7); // global_ch = 15, local_ch = 7
+        DMA2_Stream7->NDTR = DMA_RAW_BUF_SIZE;
+        DMA2->HIFCR = (DMA_HIFCR_CTCIF7 | DMA_HIFCR_CHTIF7 | DMA_HIFCR_CTEIF7);
+        DMA2_Stream7->CR |= DMA_SxCR_EN;
+    }
 }
 
 void volatile_memset32(volatile uint32_t* dst, uint32_t val, uint32_t count)
