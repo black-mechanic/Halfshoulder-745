@@ -41,7 +41,8 @@ extern "C" {
 
 /* Exported constants --------------------------------------------------------*/
 /* USER CODE BEGIN EC */
-
+#define SPI_PACKET_SIZE   64  // 16 каналов * 4 байта
+extern uint8_t spi_tx_buffer[SPI_PACKET_SIZE];
 /* USER CODE END EC */
 
 /* Exported macro ------------------------------------------------------------*/

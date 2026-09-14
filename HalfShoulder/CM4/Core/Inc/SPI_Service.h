@@ -9,10 +9,19 @@
 #define INC_SPI_SERVICE_H_
 
 
+typedef struct {
+    CellState_t cells[16]; // Данные 16-ти ячеек (16 * 4 = 64 байта)
+    uint8_t res1;          // Резервный байт 1
+    uint8_t res2;          // Резервный байт 2
+    uint8_t res3;          // Резервный байт 3
+    uint8_t packet_crc;    // Байт для аппаратного CRC-8 (68-й байт пакета)
+} Packet_t;
 
-//extern void Update_TX_Packet_Data(void);
-//extern void M7_SPI2_Master_Send_Packet(void);
-//void Send_SPI_Packet(void);
+extern void Collect_Shared_Data_M4(void);
+extern void Start_SPI2_TX_Interrupt(void);
+extern void Update_TX_Packet_Data(void);
+extern void M4_SPI2_Master_Send_Packet(void);
+void Send_SPI_Packet(void);
 
 
 #endif /* INC_SPI_SERVICE_H_ */

@@ -27,6 +27,11 @@ typedef struct {
 } SharedMemory_t;
 
 // Объявляем внешнюю переменную, привязанную к секции линкера
-extern volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
+//extern volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
+// Базовый физический адрес SRAM4 в STM32H7
+#define SHARED_RAM_ADDR   0x38000000
+
+// Объявляем shared_data как указатель на этот адрес
+#define shared_data (*(volatile SharedMemory_t *) SHARED_RAM_ADDR)
 
 #endif

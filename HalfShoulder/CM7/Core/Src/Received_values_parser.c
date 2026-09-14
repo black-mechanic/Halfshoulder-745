@@ -14,7 +14,7 @@
 
 // Это область специально организованная так чтобы использовать эти переменные из обоих ядер
 // Никакие режимы компиляции не ломают их адресное расположение
-volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
+//volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
 
 uint32_t NoPause_counters[TOTAL_CHANNELS] = {0};
 uint32_t BadPulse_counters[TOTAL_CHANNELS] = {0};

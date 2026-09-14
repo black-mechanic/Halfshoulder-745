@@ -35,7 +35,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
@@ -43,8 +43,8 @@
 //#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
-#ifndef HSEM_ID_0
-#define HSEM_ID_0 (0U) /* HW semaphore 0*/
+#ifndef HSEM_ID_15
+#define HSEM_ID_15 (15U) /* HW semaphore 15*/
 #endif
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 
@@ -140,9 +140,9 @@ HSEM notification */
 /*HW semaphore Clock enable*/
 __HAL_RCC_HSEM_CLK_ENABLE();
 /*Take HSEM */
-HAL_HSEM_FastTake(HSEM_ID_0);
+HAL_HSEM_FastTake(HSEM_ID_15);
 /*Release HSEM in order to notify the CPU2(CM4)*/
-HAL_HSEM_Release(HSEM_ID_0,0);
+HAL_HSEM_Release(HSEM_ID_15,0);
 /* wait until CPU2 wakes up from stop mode */
 timeout = 0xFFFF;
 while((__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) == RESET) && (timeout-- > 0));

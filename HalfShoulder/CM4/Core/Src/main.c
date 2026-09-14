@@ -38,7 +38,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
@@ -47,7 +47,7 @@
 
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
 #ifndef HSEM_ID_0
-#define HSEM_ID_0 (0U) /* HW semaphore 0*/
+#define HSEM_ID_15 (15U) /* HW semaphore 0*/
 #endif
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 
@@ -67,21 +67,15 @@
 /* Private function prototypes -----------------------------------------------*/
 static void MPU_Config(void);
 /* USER CODE BEGIN PFP */
-#define SPI_PACKET_SIZE   64  // 16 каналов * 4 байта
 
-// Локальный буфер, куда M4 собирает стабильный срез данных перед отправкой по SPI
-uint8_t spi_tx_buffer[SPI_PACKET_SIZE];
 
-// Вспомогательные переменные для фоновой отправки через прерывание SPI2
-volatile uint8_t* spi_tx_ptr = NULL;
-volatile uint32_t spi_tx_counter = 0;
-volatile uint8_t  spi_tx_busy = 0; // Флаг: 1 — идет отправка, 0 — SPI свободен
+// Отладочные переменные для статистики
+uint32_t channel_m4_skipped_counters[16] = {0};
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void Collect_Shared_Data_M4(void);
-void Start_SPI2_TX_Interrupt(void);
+
 /* USER CODE END 0 */
 
 /**
@@ -92,6 +86,9 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+// Всё это выполняется в M7
+//	void SystemClock_Config(void);
+//	void PeriphCommonClock_Config(void);
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -102,7 +99,7 @@ int main(void)
   /*HW semaphore Clock enable*/
   __HAL_RCC_HSEM_CLK_ENABLE();
   /* Activate HSEM notification for Cortex-M4*/
-  HAL_HSEM_ActivateNotification(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_0));
+  HAL_HSEM_ActivateNotification(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_15));
   /*
   Domain D2 goes to STOP mode (Cortex-M4 in deep-sleep) waiting for Cortex-M7 to
   perform system initialization (system clock config, external memory configuration.. )
@@ -110,7 +107,7 @@ int main(void)
   HAL_PWREx_ClearPendingEvent();
   HAL_PWREx_EnterSTOPMode(PWR_MAINREGULATOR_ON, PWR_STOPENTRY_WFE, PWR_D2_DOMAIN);
   /* Clear HSEM flag */
-  __HAL_HSEM_CLEAR_FLAG(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_0));
+  __HAL_HSEM_CLEAR_FLAG(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_15));
 
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 /* USER CODE END Boot_Mode_Sequence_1 */
@@ -126,7 +123,7 @@ int main(void)
   /* USER CODE END Init */
 
   /* USER CODE BEGIN SysInit */
-
+  __HAL_RCC_SPI2_CLK_ENABLE();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -137,7 +134,6 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   HAL_Delay(1000);
-  SPI2->CR1 |= SPI_CR1_SPE;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -152,10 +148,8 @@ int main(void)
 	  Collect_Shared_Data_M4();
 	  // 2. Периодически отправляем данные по вашему условию.
 	  // Например, можно проверять системный тик HAL_GetTick() каждые 10 мс
-	  if (Ready_To_Send_SPI_Flag)
-	  {
-		  Start_SPI2_TX_Interrupt();
-	  }
+	  M4_SPI2_Master_Send_Packet();
+	  //Start_SPI2_TX_Interrupt();
 
 	  HAL_Delay(1);
 	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
@@ -196,85 +190,6 @@ void PeriphCommonClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-void Collect_Shared_Data_M4(void)
-{
-  // Забирать данные в буфер отправки можно только если предыдущая отправка SPI завершена!
-  if (spi_tx_busy) { return; }
-
-  for (uint8_t ch = 0; ch < 16; ch++)
-  {
-	  // Неблокирующая попытка взять семафор для канала 'ch'
-	  if (HAL_HSEM_Take(ch, 0) == HAL_OK)
-	  {
-		  // Читаем все 4 байта за ОДНУ неделимую 32-битную транзакцию шины
-		  uint32_t raw_data = *(volatile uint32_t*)&shared_data.channels[ch];
-
-		  // Заставляем процессор завершить чтение до освобождения семафора
-		  __DMB();
-
-		  // Мгновенно отпускаем семафор, чтобы M7 не ждал
-		  HAL_HSEM_Release(ch, 0);
-
-		  // Копируем 4 байта в соответствующее смещение локального SPI-буфера
-		  *(uint32_t*)&spi_tx_buffer[ch * 4] = raw_data;
-	  }
-	  else
-	  {
-		  // Семафор занят ядром M7 (идет запись прерывания прямо сейчас).
-		  // Применяем парадигму: не ждем, в буфере spi_tx_buffer остаются
-		  // данные от прошлого успешного опроса этого канала (Drop Old / Keep Last).
-		  channel_m4_skipped_counters[ch]++;
-	  }
-  }
-}
-
-void Start_SPI2_TX_Interrupt(void)
-{
-    if (spi_tx_busy) { return; } // Если SPI еще занят прошлой посылкой — выходим
-
-    spi_tx_ptr = spi_tx_buffer;
-    spi_tx_counter = SPI_PACKET_SIZE;
-    spi_tx_busy = 1;
-
-    // Параноидальная очистка флагов и включение прерывания TXE (Передатчик пуст)
-    SPI2->CR2 |= SPI_CR2_TXEIE;
-}
-
-void SPI2_IRQHandler(void)
-{
-    uint32_t sr = SPI2->SR;
-
-    // Проверяем, что прерывание вызвано флагом TXE (регистр/FIFO передатчика готов принять байт)
-    // и прерывание TXEIE в данный момент разрешено.
-    if ((sr & SPI_SR_TXE) && (SPI2->CR2 & SPI_CR2_TXEIE))
-    {
-        if (spi_tx_counter > 0)
-        {
-            // Записываем один байт напрямую в регистр данных SPI2
-            // Каст к volatile uint8_t* заставляет железо делать строго 8-битную транзакцию
-            *(volatile uint8_t*)&SPI2->TXDR = *spi_tx_ptr;
-
-            spi_tx_ptr++;
-            spi_tx_counter--;
-        }
-        else
-        {
-            // Все 64 байта успешно переданы во внутренний буфер SPI!
-            // Отключаем прерывание TXEIE, чтобы оно не спамило процессор
-            SPI2->CR2 &= ~SPI_CR2_TXEIE;
-
-            // Сбрасываем флаг занятости — основной цикл может готовить следующий пакет
-            spi_tx_busy = 0;
-        }
-    }
-
-    // Параноидальный чек на ошибки SPI (OVR — Overrun, UDR — Underrun и т.д.)
-    if (sr & (SPI_SR_OVR | SPI_SR_UDR))
-    {
-        SPI2->IFCR = (SPI_IFCR_EOTC | SPI_IFCR_TXTFC); // Очистка флагов ошибок на H7
-        __asm("BKPT #0"); // Точка останова для отладки стабильности шины SPI
-    }
-}
 
 /* USER CODE END 4 */
 
