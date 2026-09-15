@@ -57,18 +57,22 @@ uint32_t Error_HAL_TIM_IC_Start_DMA = 0;
 void DMA_DataGrabber_Init(void)
 {
 	__HAL_RCC_HSEM_CLK_ENABLE();
-	// 2. Очищаем все 16 каналов семафоров от стартового мусора.
+
+	// 2. Инициализируем структуру обмена в SRAM4 (0x38000000)
+	    memset((void*)&shared_data, 0, sizeof(shared_data));
+
+	// 2. Очищаем все 16 каналов семафоров от стартового мусора, заодно впишем номера каналов
 	// Если семафор был заперт до старта, эта команда принудительно его откроет.
 	for (uint8_t ch = 0; ch < 16; ch++)
 	{
 		HAL_HSEM_Release(ch, 0); // 0 — Process ID
+		shared_data.channels[ch].Indx = ch;
 	}
     // 1. Обнуляем сырые буферы в DMA-памяти (оба массива раздельно)
     memset(dma_buffers_32, 0, sizeof(dma_buffers_32));
     memset(dma_buffers_16, 0, sizeof(dma_buffers_16));
 
-    // 2. Инициализируем структуру обмена в SRAM4 (0x38000000)
-    memset((void*)&shared_data, 0, sizeof(shared_data));
+
 
     // Инициализируем локальные счетчики индексов для раздельных буферов
     uint8_t local_idx_32 = 0;

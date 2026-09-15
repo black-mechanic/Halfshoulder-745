@@ -8,6 +8,7 @@
 #ifndef INC_SPI_SERVICE_H_
 #define INC_SPI_SERVICE_H_
 
+#include "shared_mem.h"
 
 typedef struct {
     CellState_t cells[16]; // Данные 16-ти ячеек (16 * 4 = 64 байта)
@@ -19,9 +20,12 @@ typedef struct {
 
 extern void Collect_Shared_Data_M4(void);
 extern void Start_SPI2_TX_Interrupt(void);
-extern void Update_TX_Packet_Data(void);
-extern void M4_SPI2_Master_Send_Packet(void);
-void Send_SPI_Packet(void);
+extern void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi);
+extern void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi);
+
+//extern void Update_TX_Packet_Data(void);
+//extern void M4_SPI2_Master_Send_Packet(void);
+//void Send_SPI_Packet(void);
 
 
 #endif /* INC_SPI_SERVICE_H_ */

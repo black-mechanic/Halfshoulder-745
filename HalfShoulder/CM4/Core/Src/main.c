@@ -38,7 +38,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define DUAL_CORE_BOOT_SYNC_SEQUENCE
+//#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
@@ -46,7 +46,7 @@
  //#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
-#ifndef HSEM_ID_0
+#ifndef HSEM_ID_15
 #define HSEM_ID_15 (15U) /* HW semaphore 0*/
 #endif
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
@@ -68,14 +68,17 @@
 static void MPU_Config(void);
 /* USER CODE BEGIN PFP */
 
-
-// Отладочные переменные для статистики
-uint32_t channel_m4_skipped_counters[16] = {0};
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+void delay_us_test(uint32_t us) {
+    uint32_t count = us * 100; // Подобрать коэффициент под частоту
+    while(count !=0){
+    	count--;
+    	__NOP();
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -148,10 +151,10 @@ int main(void)
 	  Collect_Shared_Data_M4();
 	  // 2. Периодически отправляем данные по вашему условию.
 	  // Например, можно проверять системный тик HAL_GetTick() каждые 10 мс
-	  M4_SPI2_Master_Send_Packet();
-	  //Start_SPI2_TX_Interrupt();
 
-	  HAL_Delay(1);
+	  Start_SPI2_TX_Interrupt();
+
+	  delay_us_test(20);
 	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
   }
 
