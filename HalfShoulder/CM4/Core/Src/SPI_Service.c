@@ -63,15 +63,14 @@ void Collect_Shared_Data_M4(void)
 	  }
   }
 
-  tx_packet.res1 = 0; // Обязательно обнуляем или используем резерв под кастомные флаги
-  tx_packet.res2 = 0;
-  tx_packet.res3 = 0;
+  tx_packet.res1 = 0x55; // Обязательно обнуляем или используем резерв под кастомные флаги
+  tx_packet.res2 = 0xAA;
+  tx_packet.res3 = 0x00;
   tx_packet.cells[0].Indx = 0xA5;
   tx_packet.packet_crc = 0;
-  uint32_t crc_result = Software_CRC8_Calculate((uint32_t*)&tx_packet, sizeof(Packet_t));
-  //uint32_t crc_result = HAL_CRC_Calculate(&hcrc, (uint32_t*)&tx_packet, sizeof(Packet_t)/4);
+  //uint32_t crc_result = Software_CRC8_Calculate((uint8_t*)&tx_packet, sizeof(Packet_t));
+  uint32_t crc_result = HAL_CRC_Calculate(&hcrc, (uint32_t*)&tx_packet, sizeof(Packet_t)/4);
   tx_packet.packet_crc = (uint8_t)(crc_result & 0xFF);
-
 }
 
 void Start_SPI2_TX_Interrupt(void)
