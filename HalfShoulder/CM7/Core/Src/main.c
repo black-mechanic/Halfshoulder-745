@@ -19,15 +19,13 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "dma.h"
-#include "spi.h"
-#include "usart.h"
+#include "tim.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "DMA_data_grabber.h"
 #include "Received_values_parser.h"
-#include "UART_service.h"
-#include <stdlib.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -37,7 +35,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+//#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
@@ -45,8 +43,8 @@
 //#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
-#ifndef HSEM_ID_0
-#define HSEM_ID_0 (0U) /* HW semaphore 0*/
+#ifndef HSEM_ID_15
+#define HSEM_ID_15 (15U) /* HW semaphore 15*/
 #endif
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 
@@ -74,8 +72,11 @@ void My_MPU_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 void delay_us_test(uint32_t us) {
-    volatile uint32_t count = us * 100; // Подобрать коэффициент под частоту
-    while(count--);
+    uint32_t count = us * 100; // Подобрать коэффициент под частоту
+    while(count !=0){
+    	count--;
+    	__NOP();
+    }
 }
 /* USER CODE END 0 */
 
@@ -98,6 +99,14 @@ int main(void)
   /* MPU Configuration--------------------------------------------------------*/
   MPU_Config();
 
+  /* Enable the CPU Cache */
+
+  /* Enable I-Cache---------------------------------------------------------*/
+  SCB_EnableICache();
+
+  /* Enable D-Cache---------------------------------------------------------*/
+  SCB_EnableDCache();
+
 /* USER CODE BEGIN Boot_Mode_Sequence_1 */
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
   /* Wait until CPU2 boots and enters in stop mode or timeout*/
@@ -116,6 +125,7 @@ int main(void)
 
   /* USER CODE BEGIN Init */
   My_MPU_Config();
+
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -130,9 +140,9 @@ HSEM notification */
 /*HW semaphore Clock enable*/
 __HAL_RCC_HSEM_CLK_ENABLE();
 /*Take HSEM */
-HAL_HSEM_FastTake(HSEM_ID_0);
+HAL_HSEM_FastTake(HSEM_ID_15);
 /*Release HSEM in order to notify the CPU2(CM4)*/
-HAL_HSEM_Release(HSEM_ID_0,0);
+HAL_HSEM_Release(HSEM_ID_15,0);
 /* wait until CPU2 wakes up from stop mode */
 timeout = 0xFFFF;
 while((__HAL_RCC_GET_FLAG(RCC_FLAG_D2CKRDY) == RESET) && (timeout-- > 0));
@@ -144,17 +154,24 @@ Error_Handler();
 /* USER CODE END Boot_Mode_Sequence_2 */
 
   /* USER CODE BEGIN SysInit */
-
+__disable_irq();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  //MX_USART3_UART_Init(); // ТЕСТ. Просто вывод в лог (UART) для контроля
-  MX_SPI2_Init();
+  MX_TIM2_Init();
+  MX_TIM3_Init();
+  MX_TIM4_Init();
+  MX_TIM5_Init();
+  MX_TIM8_Init();
   /* USER CODE BEGIN 2 */
+// Заполнить LUT таблицу для декодирования длительностей захваченных импульсов в биты
   Init_parser_mechanisms();
-  //uint32_t c_channel = 0; // ТЕСТ. Просто вывод в лог (UART) для контроля
+
+// Назначить таймерам потоки DMA и адреса буферов. Запуск основного автомата здесь.
+  DMA_DataGrabber_Init();
+  __enable_irq();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -163,20 +180,11 @@ Error_Handler();
   while (1)
   {
 	  TLed_Red_GPIO_Port->BSRR = TLed_Red_Pin;
-	  M7_Process_Shared_Data();	// Занимает около 1 мкСек
+	  HAL_Delay(1000);
 	  TLed_Red_GPIO_Port->BSRR = (uint32_t)TLed_Red_Pin << 16;
+	  HAL_Delay(1000);
+	  __WFI();
 
-	  // Вывод в лог (UART) для контроля
-	  //M7_Log_Channel_Data(c_channel, meas_cells[c_channel]); // ТЕСТ. Просто вывод в лог (UART) для контроля
-	  //c_channel = (c_channel + 1) & 0x0FU; // ТЕСТ. Просто вывод в лог (UART) для контроля
-
-  	  //M7_Sort_FastCells(sort_cells);	// Это не нужно. Теперь сортируется в N6
-
-	  M7_SPI2_Master_Send_Packet();
-
-
-	  //HAL_Delay(100); //Это нужно только для UART
-	  delay_us_test(7);	// 10 даёт около 100 uS
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -296,6 +304,7 @@ void My_MPU_Config(void)
 	MPU_InitStruct.DisableExec      = MPU_INSTRUCTION_ACCESS_DISABLE; // Запрещаем исполнение кода из этой памяти
 
 	HAL_MPU_ConfigRegion(&MPU_InitStruct);
+
 	HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
 }
 /* USER CODE END 4 */
@@ -342,11 +351,20 @@ void MPU_Config(void)
   /** Initializes and configures the Region and the memory to be protected
   */
   MPU_InitStruct.Number = MPU_REGION_NUMBER2;
-  MPU_InitStruct.BaseAddress = 0x30044000;
+  MPU_InitStruct.BaseAddress = 0x30040000;
   MPU_InitStruct.Size = MPU_REGION_SIZE_16KB;
   MPU_InitStruct.AccessPermission = MPU_REGION_FULL_ACCESS;
-  MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
   MPU_InitStruct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
+
+  HAL_MPU_ConfigRegion(&MPU_InitStruct);
+
+  /** Initializes and configures the Region and the memory to be protected
+  */
+  MPU_InitStruct.Number = MPU_REGION_NUMBER3;
+  MPU_InitStruct.BaseAddress = 0x38000000;
+  MPU_InitStruct.Size = MPU_REGION_SIZE_64KB;
+  MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+  MPU_InitStruct.IsShareable = MPU_ACCESS_SHAREABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
   /* Enables the MPU */

@@ -7,25 +7,27 @@
 
 #include "main.h"
 #include <string.h>
-#include "Received_values_parser.h"
 #include "shared_mem.h"
-#include "UART_service.h"
+#include "Received_values_parser.h"
+#include "DMA_data_grabber.h"
 
-uint8_t delta_to_bits_lut[256];
-
-// Выделим буферы в некэшируемой области
-__attribute__((section(".RAM_D2_DMA"))) volatile CellState_t meas_cells[16] = {0};
 
 // Это область специально организованная так чтобы использовать эти переменные из обоих ядер
 // Никакие режимы компиляции не ломают их адресное расположение
-__attribute__((section(".shared.channel"), aligned(4))) volatile shared_val_t shared_channel;
-__attribute__((section(".shared.chain"), aligned(4))) volatile shared_val_t shared_chain[24*TOTAL_CHANNELS];
+//volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
 
-uint8_t channel_processed_mask;
-uint32_t current_m7_ch = 0;
+uint32_t NoPause_counters[TOTAL_CHANNELS] = {0};
+uint32_t BadPulse_counters[TOTAL_CHANNELS] = {0};
+uint32_t BadLastPulse_counters[TOTAL_CHANNELS] = {0};
+uint32_t Overrun_M7_counters[TOTAL_CHANNELS] = {0};
+uint32_t GoodAttempt_counters[TOTAL_CHANNELS] = {0};
+
+
 
 // LUT таблица. Индекс — это значение дельты. На выходе — 2 бита (0..3).
 // Заполняется один раз при старте M7.
+uint8_t delta_to_bits_lut[256];
+
 void Init_parser_mechanisms(void)
 {
 //Init delta LUT
@@ -35,104 +37,203 @@ void Init_parser_mechanisms(void)
         else if (d >= 66 && d < 86) delta_to_bits_lut[d] = 0x02; // 10b
         else                        delta_to_bits_lut[d] = 0x03; // 11b (или дефолт)
     }
+}
 
-    // Такие сложности чтобы убедить компилятор не бояться volatile
-    memset((void*)(uintptr_t)meas_cells, 0, sizeof(meas_cells));
+#pragma GCC push_options
+#pragma GCC optimize ("O3")
 
-    for(uint16_t i = 0; i < 16; i++){
-    	meas_cells[i].Indx = i;
+__attribute__((section(".RamFunc")))
+void Process_Single_Channel_DMA_16(uint8_t ch, uint8_t local_ch)
+{
+    // Читаем из 16-битного буфера
+	uint16_t* ch_raw_data = &dma_buffers_16[local_ch][0];
+
+    int16_t pause_idx = -1;
+    const uint16_t pause_valid_threshold = 550U;
+    const uint16_t pause_max_threshold = 850U;
+
+    const uint16_t pulse_valid_threshold = 195U;
+    const uint16_t pulse_delta = 10U;
+
+    // 2. Ищем первую паузу в этой пачке
+    for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+    {
+        // Разность uint16_t автоматически корректно обрабатывает переполнение счетчика 0xFFFF -> 0x0000
+    	uint16_t pause = (uint16_t)(ch_raw_data[i + 1] - ch_raw_data[i]);
+        if (pause >= pause_valid_threshold && pause <= pause_max_threshold)
+        {
+            pause_idx = i + 1;
+            break;
+        }
     }
 
-    channel_processed_mask = 0;
-    current_m7_ch = 0;
+    if (pause_idx == -1){
+        NoPause_counters[ch]++;
+        return;
+    }
+
+    if ((pause_idx + 24) > DMA_RAW_BUF_SIZE){ return; }
+
+    // 3. Декодируем 12 импульсов в 4 байта
+    uint8_t decoded_bytes[4] = {0, 0, 0, 0}; // ch — на нулевой позиции
+    decoded_bytes[0] = ch;
+    uint16_t R_edge = ch_raw_data[pause_idx];
+
+    for (int p = 0; p < 11; p++)
+    {
+        uint16_t Next_R_edge = ch_raw_data[pause_idx + (p * 2) + 2];
+
+        // Проверка периода в рамках 16-битной арифметики
+        if ((uint16_t)((Next_R_edge - R_edge) - pulse_valid_threshold) > pulse_delta) {
+            BadPulse_counters[ch]++;
+            return;
+        }
+
+        uint16_t F_edge = ch_raw_data[pause_idx + (p * 2) + 1];
+        uint16_t PositivePulseLen = (uint16_t)(F_edge - R_edge);
+        R_edge = Next_R_edge;
+
+        uint32_t pulse_bits = delta_to_bits_lut[PositivePulseLen & 0xFF]; // Маска безопасности для LUT[256]
+
+        uint32_t byte_idx = p >> 2;
+        uint32_t bit_shift = (p & 3) * 2;
+        decoded_bytes[byte_idx + 1] |= (pulse_bits << bit_shift);
+    }
+
+    uint16_t Last_F_edge = ch_raw_data[pause_idx + 23];
+    uint16_t LastPositivePulseLen = (uint16_t)(Last_F_edge - R_edge);
+
+    if (LastPositivePulseLen > 220) {
+        LastPositivePulseLen = 0;
+        BadLastPulse_counters[ch]++;
+    }
+
+    uint32_t bits = delta_to_bits_lut[LastPositivePulseLen & 0xFF];
+    decoded_bytes[3] |= (bits << 6);
+
+    GoodAttempt_counters[ch]++;
+
+    // Атомарная запись в SHARED RAM (SRAM4) для ядра M4
+    // Чтение регистра 2-step lock (R) автоматически пытается захватить семафор за 1 такт.
+	// Если результат равен 0 — захват УСПЕШЕН.
+	if ((HSEM->R[ch] & HSEM_R_LOCK) == 0)
+	{
+		// Атомарно пишем в общую память
+		*(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
+		__DSB(); // Выталкиваем транзакцию на шину
+
+		// Быстрое освобождение: пишем наш Core ID (для M7 это всегда 3) и Process ID (0)
+		HSEM->R[ch] = (3U << HSEM_R_COREID_Pos);
+	}
+//    if (HAL_HSEM_Take(ch, 0) == HAL_OK)
+//    {
+//        *(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
+//        __DSB();
+//        HAL_HSEM_Release(ch, 0);
+//    }
+    else
+    {
+        Overrun_M7_counters[ch]++;
+    }
 }
+#pragma GCC pop_options
 
 
 #pragma GCC push_options
-#pragma GCC optimize ("O2")
-//// Атрибут noinline гарантирует, что компилятор не "встроит" её тело обратно в обычную main
-__attribute__((section(".RamFunc"), noinline))
-void M7_Process_Shared_Data(void)
+#pragma GCC optimize ("O3")
+
+__attribute__((section(".RamFunc")))
+void Process_Single_Channel_DMA_32(uint8_t ch, uint8_t local_ch)
 {
-	for(uint32_t channel_in_batch = 0; channel_in_batch < 8; channel_in_batch++)
+    // Читаем из 32-битного буфера
+	uint32_t* ch_raw_data = &dma_buffers_32[local_ch][0];
+
+    int16_t pause_idx = -1;
+    const uint32_t pause_valid_threshold = 550U;
+    const uint32_t pause_max_threshold = 850U;
+
+    const uint32_t pulse_valid_threshold = 195U;
+    const uint32_t pulse_delta = 10U;
+
+    // 2. Ищем первую паузу в этой пачке
+    for (int i = 0; i < (DMA_RAW_BUF_SIZE - 1); i++)
+    {
+        uint32_t pause = ch_raw_data[i + 1] - ch_raw_data[i];
+        if (pause >= pause_valid_threshold && pause <= pause_max_threshold)
+        {
+            pause_idx = i + 1;
+            break;
+        }
+    }
+
+    if (pause_idx == -1){
+        NoPause_counters[ch]++;
+        return;
+    }
+
+    if ((pause_idx + 24) > DMA_RAW_BUF_SIZE){ return; }
+
+    // 3. Декодируем 12 импульсов в 4 байта
+    uint8_t decoded_bytes[4] = {0, 0, 0, 0};
+    decoded_bytes[0] = ch;
+    uint32_t R_edge = ch_raw_data[pause_idx];
+
+    for (int p = 0; p < 11; p++)
+    {
+        uint32_t Next_R_edge = ch_raw_data[pause_idx + (p * 2) + 2];
+
+        if ((uint32_t)((Next_R_edge - R_edge) - pulse_valid_threshold) > pulse_delta) {
+            BadPulse_counters[ch]++;
+            return;
+        }
+
+        uint32_t F_edge = ch_raw_data[pause_idx + (p * 2) + 1];
+        uint32_t PositivePulseLen = F_edge - R_edge;
+        R_edge = Next_R_edge;
+
+        uint32_t pulse_bits = delta_to_bits_lut[PositivePulseLen & 0xFF];
+
+        uint32_t byte_idx = p >> 2;
+        uint32_t bit_shift = (p & 3) * 2;
+        decoded_bytes[byte_idx + 1] |= (pulse_bits << bit_shift);
+    }
+
+    uint32_t Last_F_edge = ch_raw_data[pause_idx + 23];
+    uint32_t LastPositivePulseLen = Last_F_edge - R_edge;
+
+    if (LastPositivePulseLen > 200) {
+        LastPositivePulseLen = 0;
+        BadLastPulse_counters[ch]++;
+    }
+
+    uint32_t bits = delta_to_bits_lut[LastPositivePulseLen & 0xFF];
+    decoded_bytes[3] |= (bits << 6);
+
+    GoodAttempt_counters[ch]++;
+
+    // Атомарный выстрел в ТУ ЖЕ САМУЮ общую память shared_data
+	if ((HSEM->R[ch] & HSEM_R_LOCK) == 0)
 	{
+		// Атомарно пишем в общую память
+		*(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
+		__DSB(); // Выталкиваем транзакцию на шину
 
-		// Читаем, где сейчас находится ядро M4
-		uint32_t current_m4_ch = shared_channel;
-
-		uint32_t safe_ch = 0;
-		if(current_m7_ch == current_m4_ch || current_m7_ch == (current_m4_ch+1)){
-			current_m7_ch = (current_m7_ch + 1U) & 0x0FU;
-			continue;
-		}else{
-			safe_ch = current_m7_ch;
-			current_m7_ch = (current_m7_ch + 1U) & 0x0FU;
-		}
-
-		// Начинаем работу с безопасными данными канала safe_ch
-		// Вычисляем прямую позицию пачки из 24 элементов в SRAM4
-		uint32_t src_idx = (safe_ch << 4) + (safe_ch << 3); // 24 * safe_ch
-		volatile uint32_t* data_ptr = &shared_chain[src_idx];
-
-		// --- ШАГ 1: ВАЛИДАЦИЯ ПАЧКИ (Тест на постоянную сумму) ---
-		uint32_t total_sum = 0;
-
-		// Быстрое суммирование 22 элементов без счетчика цикла (Loop Unrolling)
-		// Читаем из SRAM4 напрямую в регистры M7
-		#define SUM_STEP(idx) total_sum += data_ptr[idx];	// SUM_STEP(22) SUM_STEP(23)
-		SUM_STEP(0)  SUM_STEP(1)  SUM_STEP(2)  SUM_STEP(3)
-		SUM_STEP(4)  SUM_STEP(5)  SUM_STEP(6)  SUM_STEP(7)
-		SUM_STEP(8)  SUM_STEP(9)  SUM_STEP(10) SUM_STEP(11)
-		SUM_STEP(12) SUM_STEP(13) SUM_STEP(14) SUM_STEP(15)
-		SUM_STEP(16) SUM_STEP(17) SUM_STEP(18) SUM_STEP(19)
-		SUM_STEP(20) SUM_STEP(21)
-		#undef SUM_STEP
-
-		// Проверка валидности суммы: диапазон [196 ... 204]
-		// Branchless трюк: вычитаем 2156, результат должен быть <= 88
-		if ((uint32_t)(total_sum - 2156U) > 88U) {
-			// Пачка битая или данные еще не обновились. Выходим.
-			return;
-		}
-
-		// --- ШАГ 2: РАСКОДИРОВАНИЕ 3 БАЙТ ПО 12 НЕЧЕТНЫМ ОТСЧЕТАМ ---
-		// Нечетные индексы пачки: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23 (всего 12 штук)
-		// Каждые 4 нечетных отсчета формируют 1 байт (4 * 2 бита = 8 бит)
-
-		uint32_t byte0 = 0;
-		uint32_t byte1 = 0;
-		uint32_t byte2 = 0;
-
-		// Байт 0 (Отсчеты 1, 3, 5, 7)
-		byte0 |= (delta_to_bits_lut[data_ptr[0] & 0x3FFU]);
-		byte0 |= (delta_to_bits_lut[data_ptr[2] & 0x3FFU] << 2);
-		byte0 |= (delta_to_bits_lut[data_ptr[4] & 0x3FFU] << 4);
-		byte0 |= (delta_to_bits_lut[data_ptr[6] & 0x3FFU] << 6);
-
-		// Байт 1 (Отсчеты 9, 11, 13, 15)
-		byte1 |= (delta_to_bits_lut[data_ptr[8]  & 0x3FFU]);
-		byte1 |= (delta_to_bits_lut[data_ptr[10] & 0x3FFU] << 2);
-		byte1 |= (delta_to_bits_lut[data_ptr[12] & 0x3FFU] << 4);
-		byte1 |= (delta_to_bits_lut[data_ptr[14] & 0x3FFU] << 6);
-
-		// Байт 2 (Отсчеты 17, 19, 21, 23)
-		byte2 |= (delta_to_bits_lut[data_ptr[16] & 0x3FFU]);
-		byte2 |= (delta_to_bits_lut[data_ptr[18] & 0x3FFU] << 2);
-		byte2 |= (delta_to_bits_lut[data_ptr[20] & 0x3FFU] << 4);
-		byte2 |= (delta_to_bits_lut[data_ptr[22] & 0x3FFU] << 6);
-
-		// --- ШАГ 3: СОХРАНЕНИЕ ИЛИ ПЕРЕДАЧА РЕЗУЛЬТАТА ---
-		// Здесь 3 байта (byte0, byte1, byte2) готовы для этого канала (safe_ch).
-		// Можно сложить их в локальный массив результатов M7:
-
-		meas_cells[safe_ch].Udc = byte0;
-		meas_cells[safe_ch].AI_1 = byte1;
-		meas_cells[safe_ch].Temp = byte2;
-		//meas_cells[safe_ch].Indx = (uint8_t)safe_ch;
+		// Быстрое освобождение: пишем наш Core ID (для M7 это всегда 3) и Process ID (0)
+		HSEM->R[ch] = (3U << HSEM_R_COREID_Pos);
 	}
-
+//    if (HAL_HSEM_Take(ch, 0) == HAL_OK)
+//    {
+//        *(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
+//        __DSB();
+//        HAL_HSEM_Release(ch, 0);
+//    }
+    else
+    {
+    	Overrun_M7_counters[ch]++;
+    }
 }
 #pragma GCC pop_options
+
 
 // 1. Сохраняем текущие настройки компилятора
 #pragma GCC push_options

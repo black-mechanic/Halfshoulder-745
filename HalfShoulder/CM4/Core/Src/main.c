@@ -18,14 +18,17 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "tim.h"
+#include "crc.h"
+#include "spi.h"
+#include "usart.h"
 #include "gpio.h"
-#include <string.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "dma.h"
-#include "UT_data_grabber.h"
+#include <string.h>
+#include "SPI_Service.h"
+#include "UART_service.h"
+#include "shared_mem.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -35,7 +38,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+//#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
@@ -43,8 +46,8 @@
  //#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
-#ifndef HSEM_ID_0
-#define HSEM_ID_0 (0U) /* HW semaphore 0*/
+#ifndef HSEM_ID_15
+#define HSEM_ID_15 (15U) /* HW semaphore 0*/
 #endif
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 
@@ -58,23 +61,24 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-DMA_TypeDef*        fast_dma_base[TOTAL_CHANNELS];	// Порядок каналов DMA соответствует порядку таймеров в capture_map
-uint32_t            fast_stream_num[TOTAL_CHANNELS]; // Вычисление для DMA_Stream_TypeDef
-uint32_t            fast_tc_flag_mask[TOTAL_CHANNELS];	// Маска флага TC (Transfer Complete) для регистров LISR/HISR
-DMA_Stream_TypeDef* fast_stream_ptr[TOTAL_CHANNELS];
-uint32_t*           fast_buf0_ptr[TOTAL_CHANNELS];
-uint32_t*           fast_buf1_ptr[TOTAL_CHANNELS];
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 static void MPU_Config(void);
 /* USER CODE BEGIN PFP */
-void Init_fast_DMA_cache(void);
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+void delay_us_test(uint32_t us) {
+    uint32_t count = us * 100; // Подобрать коэффициент под частоту
+    while(count !=0){
+    	count--;
+    	__NOP();
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -85,29 +89,20 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-	HAL_InitTick(TICK_INT_PRIORITY);
-	// Это позволяет остановить периферию во время отладки вместе с CPU
-	// --- Для таймеров шины APB1 (Регистр APB1LFZ1) ---
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM2; // Заморозка TIM2
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM3; // Заморозка TIM3
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM4; // Заморозка TIM4
-//	DBGMCU->APB1LFZ1 |= DBGMCU_APB1LFZ1_DBG_TIM5; // Заморозка TIM5
-//
-//	// --- Для таймеров шины APB2 (Регистр APB2FZ) ---
-//	DBGMCU->APB2FZ1  |= DBGMCU_APB2FZ1_DBG_TIM8;  // Заморозка TIM8
+// Всё это выполняется в M7
+//	void SystemClock_Config(void);
+//	void PeriphCommonClock_Config(void);
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
-	HAL_Delay(1000);
-	MPU_Config();
+  MPU_Config();
 
 /* USER CODE BEGIN Boot_Mode_Sequence_1 */
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
   /*HW semaphore Clock enable*/
   __HAL_RCC_HSEM_CLK_ENABLE();
   /* Activate HSEM notification for Cortex-M4*/
-  HAL_HSEM_ActivateNotification(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_0));
+  HAL_HSEM_ActivateNotification(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_15));
   /*
   Domain D2 goes to STOP mode (Cortex-M4 in deep-sleep) waiting for Cortex-M7 to
   perform system initialization (system clock config, external memory configuration.. )
@@ -115,7 +110,7 @@ int main(void)
   HAL_PWREx_ClearPendingEvent();
   HAL_PWREx_EnterSTOPMode(PWR_MAINREGULATOR_ON, PWR_STOPENTRY_WFE, PWR_D2_DOMAIN);
   /* Clear HSEM flag */
-  __HAL_HSEM_CLEAR_FLAG(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_0));
+  __HAL_HSEM_CLEAR_FLAG(__HAL_HSEM_SEMID_TO_MASK(HSEM_ID_15));
 
 #endif /* DUAL_CORE_BOOT_SYNC_SEQUENCE */
 /* USER CODE END Boot_Mode_Sequence_1 */
@@ -125,81 +120,48 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+
   /* Configure the system clock */
-  SystemCoreClockUpdate();
+
   /* USER CODE END Init */
 
   /* USER CODE BEGIN SysInit */
-  MX_DMA_Init();
+  __HAL_RCC_SPI2_CLK_ENABLE();
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_TIM2_Init();
-  MX_TIM3_Init();
-  MX_TIM4_Init();
-  MX_TIM5_Init();
-  MX_TIM8_Init();
+  MX_SPI2_Init();
+  MX_USART3_UART_Init();
+  MX_CRC_Init();
   /* USER CODE BEGIN 2 */
-  if(SystemCoreClock == 200000000){
-	  HAL_GPIO_WritePin(TLed_Green_GPIO_Port, TLed_Green_Pin, GPIO_PIN_SET);
-  }
-  UT_DataGrabber_Init();
 
+  HAL_Delay(1000);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  Init_fast_DMA_cache();
-  uint32_t missed_requests_counter[16] = {0};
-  memset(missed_requests_counter, 0, sizeof(missed_requests_counter));
-  uint32_t ch_idx = 0;
+
+
+  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+
   while (1)
   {
-// Извлекаем базовые параметры из выровненных массивов
-	DMA_TypeDef* dma_base = fast_dma_base[ch_idx];
-	uint32_t stream_num   = fast_stream_num[ch_idx];
-	uint32_t tc_mask      = fast_tc_flag_mask[ch_idx];
+	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+	  Collect_Shared_Data_M4();
+	  // 2. Периодически отправляем данные по вашему условию.
+	  // Например, можно проверять системный тик HAL_GetTick() каждые 10 мс
 
-// 1. Безопасное чтение регистра флагов (теперь без структур и указателей на указатели)
-	uint32_t isr_value = (stream_num < 4U) ? dma_base->LISR : dma_base->HISR;
+	  Start_SPI2_TX_Interrupt();
 
-// Если флаг TC не взведен, сразу идем дальше
-	if ((isr_value & tc_mask) == 0)
-	{
-		missed_requests_counter[ch_idx]++;
-		if(missed_requests_counter[ch_idx] > 256){
-			__NOP();	// Принять решение об аварии
-		}
-		ch_idx = (ch_idx + 1) & 0x0FU;
-		continue;
-	}
-
-	missed_requests_counter[ch_idx] = 0;
-// 2. Читаем регистр конфигурации стрима напрямую
-	DMA_Stream_TypeDef* stream = fast_stream_ptr[ch_idx];
-	uint32_t cr = stream->CR;
-
-// 3. Быстрый и легальный сброс флага TC в железе
-	if (stream_num < 4U) {
-		dma_base->LIFCR = tc_mask;
-	} else {
-		dma_base->HIFCR = tc_mask;
-	}
-
-// 4. Высокоскоростной выбор готового буфера (Branchless)
-	uint32_t* raw_data_ptr = (cr & DMA_SxCR_CT) ? fast_buf0_ptr[ch_idx] : fast_buf1_ptr[ch_idx];
-
-// 5. Обработка данных
-	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-	UT_Process_PW_Data(raw_data_ptr, ch_idx);
-	TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-	ch_idx = (ch_idx + 1) & 0x0FU;
+	  delay_us_test(20);
+	  TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+  }
 
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-  }
+
   /* USER CODE END 3 */
 }
 
@@ -231,31 +193,7 @@ void PeriphCommonClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-void Init_fast_DMA_cache(void) {
-    for (uint32_t i = 0; i < TOTAL_CHANNELS; i++) {
-        TIM_HandleTypeDef* htim = capture_map[i].htim;
-        DMA_HandleTypeDef* hdma = htim->hdma[capture_map[i].dma_id];
-        DMA_Stream_TypeDef* stream = (DMA_Stream_TypeDef*)hdma->Instance;
 
-        fast_stream_ptr[i] = stream;
-        fast_buf0_ptr[i]   = &dma_buffer0[i * DMA_RAW_BUF_SIZE];
-        fast_buf1_ptr[i]   = &dma_buffer1[i * DMA_RAW_BUF_SIZE];
-
-        // Определение базы DMA
-        DMA_TypeDef* dma_base = ((uint32_t)stream < (uint32_t)DMA2_Stream0) ? DMA1 : DMA2;
-        fast_dma_base[i] = dma_base;
-
-        // Безопасный расчет номера стрима для STM32H7
-        // Стрим 0 начинается с адреса dma_base + 0x10. Каждый стрим занимает 0x18 байт.
-        // Это физический размер блока регистров, выделенного под один конкретный поток (Stream)
-        uint32_t stream_num = ((uint32_t)stream - ((uint32_t)dma_base + 0x10U)) / 0x18U;
-        fast_stream_num[i] = stream_num;
-
-        // Маска флага TC (Transfer Complete) для регистров LISR/HISR
-        static const uint8_t flag_offsets[] = {5, 11, 21, 27, 5, 11, 21, 27};
-        fast_tc_flag_mask[i] = 0x1U << flag_offsets[stream_num];
-    }
-}
 /* USER CODE END 4 */
 
  /* MPU Configuration */
@@ -278,7 +216,7 @@ void MPU_Config(void)
   MPU_InitStruct.AccessPermission = MPU_REGION_PRIV_RO;
   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_ENABLE;
   MPU_InitStruct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
-  MPU_InitStruct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
+  MPU_InitStruct.IsCacheable = MPU_ACCESS_CACHEABLE;
   MPU_InitStruct.IsBufferable = MPU_ACCESS_NOT_BUFFERABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
@@ -286,10 +224,12 @@ void MPU_Config(void)
   /** Initializes and configures the Region and the memory to be protected
   */
   MPU_InitStruct.Number = MPU_REGION_NUMBER1;
-  MPU_InitStruct.BaseAddress = 0x10040000;
-  MPU_InitStruct.Size = MPU_REGION_SIZE_16KB;
+  MPU_InitStruct.BaseAddress = 0x38000000;
+  MPU_InitStruct.Size = MPU_REGION_SIZE_64KB;
   MPU_InitStruct.AccessPermission = MPU_REGION_FULL_ACCESS;
   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+  MPU_InitStruct.IsShareable = MPU_ACCESS_SHAREABLE;
+  MPU_InitStruct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
   /* Enables the MPU */

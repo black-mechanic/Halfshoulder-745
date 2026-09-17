@@ -29,7 +29,7 @@ extern "C" {
 #include "main.h"
 
 /* USER CODE BEGIN Includes */
-#include "Received_values_parser.h"
+
 /* USER CODE END Includes */
 
 extern SPI_HandleTypeDef hspi2;
@@ -41,7 +41,7 @@ extern SPI_HandleTypeDef hspi2;
 void MX_SPI2_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-void M7_SPI2_Master_Send_Packet(void);
+
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus
