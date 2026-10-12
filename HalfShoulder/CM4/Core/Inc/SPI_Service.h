@@ -14,7 +14,7 @@ typedef struct {
     CellState_t cells[16]; // Данные 16-ти ячеек (16 * 4 = 64 байта)
     uint8_t res1;          // Резервный байт 1
     uint8_t res2;          // Резервный байт 2
-    uint8_t res3;          // Резервный байт 3
+    uint8_t spi_sync;          // Резервный байт 3
     uint8_t packet_crc;    // Байт для аппаратного CRC-8 (68-й байт пакета)
 } Packet_t;
 

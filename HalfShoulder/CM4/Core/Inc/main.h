@@ -58,6 +58,10 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define Rx_CLK_Pin GPIO_PIN_9
+#define Rx_CLK_GPIO_Port GPIOE
+#define En_RxCLK_Pin GPIO_PIN_10
+#define En_RxCLK_GPIO_Port GPIOD
 #define TLed_Green_Pin GPIO_PIN_6
 #define TLed_Green_GPIO_Port GPIOB
 #define TBt_0_Pin GPIO_PIN_7

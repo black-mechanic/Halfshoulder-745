@@ -126,7 +126,7 @@ SECTIONS
   _sidata = LOADADDR(.data);
 
   /* Initialized data sections goes into RAM, load LMA copy after code */
-  .data (READONLY) :
+.data (READONLY) :
   {
     . = ALIGN(4);
     _sdata = .;        /* create a global symbol at data start */
@@ -134,10 +134,10 @@ SECTIONS
     *(.data*)          /* .data* sections */
     *(.RamFunc)        /* .RamFunc sections */
     *(.RamFunc*)       /* .RamFunc* sections */
-
     . = ALIGN(4);
-    _edata = .;        /* define a global symbol at data end */
+    _edata = .;        
   } >RAM AT> FLASH
+
 /* Uninitialized data section */
   . = ALIGN(4);
   .bss :

@@ -44,8 +44,7 @@ void MX_CRC_Init(void)
   hcrc.Init.CRCLength = CRC_POLYLENGTH_8B;
   hcrc.Init.InputDataInversionMode = CRC_INPUTDATA_INVERSION_NONE;
   hcrc.Init.OutputDataInversionMode = CRC_OUTPUTDATA_INVERSION_DISABLE;
-  //hcrc.InputDataFormat = CRC_INPUTDATA_FORMAT_BYTES;
-  hcrc.InputDataFormat = CRC_INPUTDATA_FORMAT_WORDS; // Переходим на 32-битные слова
+  hcrc.InputDataFormat = CRC_INPUTDATA_FORMAT_WORDS;
   if (HAL_CRC_Init(&hcrc) != HAL_OK)
   {
     Error_Handler();
