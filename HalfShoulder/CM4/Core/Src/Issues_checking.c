@@ -1,0 +1,90 @@
+/*
+ * Issues_checking.c
+ *
+ *  Created on: 19 окт. 2026 г.
+ *      Author: oav
+ */
+
+
+#include "Issues_checking.h"
+
+#define VOLTAGE_SCALE	7.64f
+#define MAXIMUM_NUMBER_OF_ERRORS	10
+
+// Массив для накапливания ошибок по ячейкам 1 - 16
+uint32_t fault_counter[16] = {0};
+// Максимально допустимая разница напряжения в ячейках. В "попугаях"
+const uint8_t Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
+
+// --------------------------------------------------------
+// Общие функции для внутреннего пользования
+
+void Signal_and_Get_Stuck(void)
+{
+	//Погасить пин что означает сигнал "Авария"
+	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
+
+	while(1){
+		TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+		HAL_Delay(250);
+		TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+		HAL_Delay(250);
+	}
+}
+
+// --------------------------------------------------------
+// Функции вызываемые извне
+
+void Init_Overload_protection(void)
+{
+	for(uint32_t i = 0; i < 16; i++) { fault_counter[i] = 0; }
+	//Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
+}
+
+void Overload_based_on_average(CellState_t* sort_cells)
+{
+	float max = (float)(sort_cells[15].Udc);
+	float min = (float)(sort_cells[0].Udc);
+	float mean_sum = 0;
+
+	for(uint32_t i=3; i<13; i++)
+	{
+		mean_sum += sort_cells[i].Udc;
+	}
+
+	mean_sum = mean_sum / 10;
+	if ((max > mean_sum * 1.2f) || (min < mean_sum * 0.8f))
+	{
+		Signal_and_Get_Stuck();
+	}
+}
+
+void Overload_based_on_cell_checks(CellState_t* sort_cells)
+{
+	uint8_t Criteria = sort_cells[15].Udc;
+	uint32_t cell_N = 15;
+
+	while(cell_N !=0)
+	{
+		// Напряжение на N-ой ячейке в "попугаях"
+	    uint8_t U_Cell = sort_cells[cell_N].Udc;
+
+	    // Вычисление модуля разницы в одну строчку без ветвления на уровне процессора
+	    uint8_t diff = (U_Cell > Criteria) ? (U_Cell - Criteria) : (Criteria - U_Cell);
+
+	    if(diff > Max_Voltage_diff)
+	    {	// Ячейка "больна". Накапливаем счётчик до MAXIMUM_NUMBER_OF_ERRORS
+	    	fault_counter[cell_N]++;
+	    	if(fault_counter[cell_N] > MAXIMUM_NUMBER_OF_ERRORS)
+	    	{	// Программа включает HALT и зависает с ошибкой
+	    		Signal_and_Get_Stuck();
+	    	}
+	    }else{
+	    	// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
+	    	fault_counter[cell_N] = 0;
+	    }
+
+	    cell_N--;
+	}
+
+}

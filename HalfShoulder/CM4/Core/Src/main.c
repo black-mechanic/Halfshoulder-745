@@ -29,6 +29,7 @@
 #include "SPI_Service.h"
 #include "UART_service.h"
 #include "shared_mem.h"
+#include "Issues_checking.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,7 +74,6 @@ extern __attribute__((aligned(4))) Packet_t tx_packet;
 static void MPU_Config(void);
 /* USER CODE BEGIN PFP */
 void M4_Sort_FastCells(CellState_t* cell_array);
-void Overvoltage_check(CellState_t* sort_cells);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -144,7 +144,7 @@ int main(void)
   MX_USART3_UART_Init();
   MX_CRC_Init();
   /* USER CODE BEGIN 2 */
-
+  Init_Overload_protection();
   HAL_Delay(1000);
   /* USER CODE END 2 */
 
@@ -174,7 +174,8 @@ int main(void)
 	  Start_SPI2_TX_Interrupt();
 
 	  // Контроль перенапряжения
-	  Overvoltage_check(sort_cells);
+	  //Overvoltage_check(sort_cells);
+	  Overload_based_on_cell_checks(sort_cells);
 	  // Небольшая пауза примерно 10 мкСек
 	  //delay_us_test(10);
 
@@ -268,31 +269,6 @@ void M4_Sort_FastCells(CellState_t* cell_array)
 #undef SWAP_UDC
 #pragma GCC pop_options
 
-void Overvoltage_check(CellState_t* sort_cells)
-{
-	float max = (float)(sort_cells[15].Udc);
-	float min = (float)(sort_cells[0].Udc);
-	float mean_sum = 0;
-
-	for(uint32_t i=3; i<13; i++)
-	{
-		mean_sum += sort_cells[i].Udc;
-	}
-
-	mean_sum = mean_sum / 10;
-	if ((max > mean_sum * 1.2f) || (min < mean_sum * 0.8f))
-	{
-		//Авария
-		HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
-
-		while(1){
-			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-			HAL_Delay(250);
-			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-			HAL_Delay(250);
-		}
-	}
-}
 /* USER CODE END 4 */
 
  /* MPU Configuration */
