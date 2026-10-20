@@ -32,6 +32,17 @@ void Signal_and_Get_Stuck(void)
 	}
 }
 
+uint8_t Get_Criteria_Voltage(CellState_t* sort_cells)
+{
+	uint8_t mean_sum = 0;
+	for(uint32_t i=4; i<12; i++)
+	{
+		mean_sum += sort_cells[i].Udc;
+	}
+
+	mean_sum = mean_sum / 8;
+	return mean_sum;
+}
 // --------------------------------------------------------
 // Функции вызываемые извне
 
@@ -61,7 +72,7 @@ void Overload_based_on_average(CellState_t* sort_cells)
 
 void Overload_based_on_cell_checks(CellState_t* sort_cells)
 {
-	uint8_t Criteria = sort_cells[15].Udc;
+	uint8_t Criteria = Get_Criteria_Voltage(sort_cells);
 	uint32_t cell_N = 15;
 
 	while(cell_N !=0)

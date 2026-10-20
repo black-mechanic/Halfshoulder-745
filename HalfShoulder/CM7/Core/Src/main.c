@@ -35,13 +35,11 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-//#define DUAL_CORE_BOOT_SYNC_SEQUENCE
 /* DUAL_CORE_BOOT_SYNC_SEQUENCE: Define for dual core boot synchronization    */
 /*                             demonstration code based on hardware semaphore */
 /* This define is present in both CM7/CM4 projects                            */
 /* To comment when developping/debugging on a single core                     */
 //#define DUAL_CORE_BOOT_SYNC_SEQUENCE
-
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
 #ifndef HSEM_ID_15
 #define HSEM_ID_15 (15U) /* HW semaphore 15*/
@@ -134,6 +132,9 @@ int main(void)
   /* Configure the peripherals common clocks */
   PeriphCommonClock_Config();
 /* USER CODE BEGIN Boot_Mode_Sequence_2 */
+//  __HAL_RCC_D2SRAM1_CLK_ENABLE();
+//  __HAL_RCC_HSEM_CLK_ENABLE();
+
 #if defined(DUAL_CORE_BOOT_SYNC_SEQUENCE)
 /* When system initialization is finished, Cortex-M7 will release Cortex-M4 by means of
 HSEM notification */
