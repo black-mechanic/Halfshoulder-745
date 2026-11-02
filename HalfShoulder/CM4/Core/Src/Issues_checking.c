@@ -19,16 +19,22 @@ const uint8_t Max_Voltage_diff = (uint8_t)(200 / VOLTAGE_SCALE);
 // --------------------------------------------------------
 // Общие функции для внутреннего пользования
 
-void Signal_and_Get_Stuck(void)
+void Signal_and_Get_Stuck(uint8_t N)
 {
 	//Погасить пин что означает сигнал "Авария"
 	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
 
 	while(1){
-		TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
-		HAL_Delay(250);
-		TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
-		HAL_Delay(250);
+		uint8_t pulses = N;
+		while(pulses != 0)
+		{
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+			HAL_Delay(250);
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+			HAL_Delay(250);
+			pulses--;
+		}
+		HAL_Delay(2000);
 	}
 }
 
@@ -66,7 +72,7 @@ void Overload_based_on_average(CellState_t* sort_cells)
 	mean_sum = mean_sum / 10;
 	if ((max > mean_sum * 1.2f) || (min < mean_sum * 0.8f))
 	{
-		Signal_and_Get_Stuck();
+		Signal_and_Get_Stuck(1);
 	}
 }
 
@@ -88,7 +94,7 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 	    	fault_counter[cell_N]++;
 	    	if(fault_counter[cell_N] > MAXIMUM_NUMBER_OF_ERRORS)
 	    	{	// Программа включает HALT и зависает с ошибкой
-	    		Signal_and_Get_Stuck();
+	    		Signal_and_Get_Stuck((cell_N + 1));
 	    	}
 	    }else{
 	    	// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
