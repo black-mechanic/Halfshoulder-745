@@ -16,6 +16,9 @@ uint32_t fault_counter[16] = {0};
 // Максимально допустимая разница напряжения в ячейках. В "попугаях"
 //const uint8_t Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
 const uint8_t Max_Voltage_diff = (uint8_t)(200 / VOLTAGE_SCALE);
+
+//Соответствие индекса ячейки, номеру порта (для индикации overvoltage)
+const uint8_t index_to_portN[] = {15, 14, 7, 8, 10, 11, 12, 13, 1, 2, 4, 5, 6, 3, 9, 16};
 // --------------------------------------------------------
 // Общие функции для внутреннего пользования
 
@@ -25,7 +28,7 @@ void Signal_and_Get_Stuck(uint8_t N)
 	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
 
 	while(1){
-		uint8_t pulses = N;
+		uint8_t pulses = index_to_portN[N];
 		while(pulses != 0)
 		{
 			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
@@ -94,7 +97,7 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 	    	fault_counter[cell_N]++;
 	    	if(fault_counter[cell_N] > MAXIMUM_NUMBER_OF_ERRORS)
 	    	{	// Программа включает HALT и зависает с ошибкой
-	    		Signal_and_Get_Stuck((cell_N + 1));
+	    		Signal_and_Get_Stuck((sort_cells[cell_N].Indx));
 	    	}
 	    }else{
 	    	// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
