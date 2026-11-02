@@ -14,8 +14,8 @@
 // Массив для накапливания ошибок по ячейкам 1 - 16
 uint32_t fault_counter[16] = {0};
 // Максимально допустимая разница напряжения в ячейках. В "попугаях"
-const uint8_t Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
-
+//const uint8_t Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
+const uint8_t Max_Voltage_diff = (uint8_t)(200 / VOLTAGE_SCALE);
 // --------------------------------------------------------
 // Общие функции для внутреннего пользования
 
