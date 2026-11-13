@@ -2,23 +2,35 @@
  * Issues_checking.c
  *
  *  Created on: 19 окт. 2026 г.
- *      Author: oav
+ *      Author: Andrey Olinchuk
  */
 
 
 #include "Issues_checking.h"
 
+// "Масштаб" для перевода значения с АЦП в вольты
 #define VOLTAGE_SCALE	7.64f
-#define MAXIMUM_NUMBER_OF_ERRORS	10
 
+// Проверка на выбросы больше нормы
+#define MAXIMUM_NUMBER_OF_ERRORS	10
+#define MAX_DIFF_VOLTAGE	800	// Допустимое значение разницы для ячейки (Вольт)
 // Массив для накапливания ошибок по ячейкам 1 - 16
-uint32_t fault_counter[16] = {0};
-// Максимально допустимая разница напряжения в ячейках. В "попугаях"
-//const uint8_t Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
-const uint8_t Max_Voltage_diff = (uint8_t)(200 / VOLTAGE_SCALE);
+uint32_t diff_fault_counter[16] = {0};
+
+// Если требуется проверка на максимальное напряжение в любой из ячеек
+#define CHECK_MAX_VOLTAGE			// Разрешает программный блок проверки
+#if defined(CHECK_MAX_VOLTAGE)
+#define MAX_VOLTAGE			800	// Максимально допустимое напряжение в вольтах
+const uint8_t Max_Voltage = (uint8_t)(MAX_VOLTAGE / VOLTAGE_SCALE);
+uint32_t max_fault_counter = 0;
+#endif
+
+// Максимально допустимая разница напряжения в ячейках. В "попугаях" АЦП.
+const uint8_t Max_Voltage_diff = (uint8_t)(MAX_DIFF_VOLTAGE / VOLTAGE_SCALE);
 
 //Соответствие индекса ячейки, номеру порта (для индикации overvoltage)
 const uint8_t index_to_portN[] = {15, 14, 7, 8, 10, 11, 12, 13, 1, 2, 4, 5, 6, 3, 9, 16};
+
 // --------------------------------------------------------
 // Общие функции для внутреннего пользования
 
@@ -27,6 +39,15 @@ void Signal_and_Get_Stuck(uint8_t N)
 	//Погасить пин что означает сигнал "Авария"
 	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
 
+	if(N == 20)
+	{
+		while(1){
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+			HAL_Delay(150);
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+			HAL_Delay(150);
+		}
+	}
 	while(1){
 		uint8_t pulses = index_to_portN[N];
 		while(pulses != 0)
@@ -57,8 +78,10 @@ uint8_t Get_Criteria_Voltage(CellState_t* sort_cells)
 
 void Init_Overload_protection(void)
 {
-	for(uint32_t i = 0; i < 16; i++) { fault_counter[i] = 0; }
-	//Max_Voltage_diff = (uint8_t)(100 / VOLTAGE_SCALE);
+	for(uint32_t i = 0; i < 16; i++)
+	{
+		diff_fault_counter[i] = 0;
+	}
 }
 
 void Overload_based_on_average(CellState_t* sort_cells)
@@ -94,17 +117,29 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 
 	    if(diff > Max_Voltage_diff)
 	    {	// Ячейка "больна". Накапливаем счётчик до MAXIMUM_NUMBER_OF_ERRORS
-	    	fault_counter[cell_N]++;
-	    	if(fault_counter[cell_N] > MAXIMUM_NUMBER_OF_ERRORS)
+	    	diff_fault_counter[cell_N]++;
+	    	if(diff_fault_counter[cell_N] > MAXIMUM_NUMBER_OF_ERRORS)
 	    	{	// Программа включает HALT и зависает с ошибкой
 	    		Signal_and_Get_Stuck((sort_cells[cell_N].Indx));
 	    	}
 	    }else{
 	    	// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
-	    	fault_counter[cell_N] = 0;
+	    	diff_fault_counter[cell_N] = 0;
 	    }
 
 	    cell_N--;
 	}
+#if defined(CHECK_MAX_VOLTAGE)
+	if(sort_cells[15].Udc > MAX_VOLTAGE)
+	{
+		max_fault_counter++;
+		if(max_fault_counter > 2)
+		{
+			Signal_and_Get_Stuck(20);
+		}
+	}else{
+		max_fault_counter = 0;
+	}
+#endif
 
 }

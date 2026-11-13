@@ -78,7 +78,7 @@ void DMA_DataGrabber_Init(void)
     uint8_t local_idx_32 = 0;
     uint8_t local_idx_16 = 0;
 
-    // Один элегантный цикл по вашей ПРЕЖНЕЙ неизменной карте каналов
+    // Один элегантный цикл по нашей ПРЕЖНЕЙ неизменной карте каналов
     for (int ch_idx = 0; ch_idx < TOTAL_CHANNELS; ch_idx++)
     {
         TIM_HandleTypeDef* htim = capture_map[ch_idx].htim;
