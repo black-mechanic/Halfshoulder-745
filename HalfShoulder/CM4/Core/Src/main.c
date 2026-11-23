@@ -174,7 +174,8 @@ int main(void)
 	  Start_SPI2_TX_Interrupt();
 
 	  // Контроль перенапряжения
-	  Overload_based_on_cell_checks(sort_cells);
+	  //Overload_based_on_cell_checks(sort_cells);
+	  Overload_based_on_max_checks(sort_cells);
 
 	  // Небольшая пауза примерно 10 мкСек
 	  //delay_us_test(10);

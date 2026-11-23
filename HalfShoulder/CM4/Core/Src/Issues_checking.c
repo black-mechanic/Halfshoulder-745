@@ -12,10 +12,14 @@
 #define VOLTAGE_SCALE	7.64f
 
 // Проверка на выбросы больше нормы
-#define MAXIMUM_NUMBER_OF_ERRORS	10
-#define MAX_DIFF_VOLTAGE	800	// Допустимое значение разницы для ячейки (Вольт)
+#define MAXIMUM_NUMBER_OF_ERRORS	5
+#define MAX_DIFF_VOLTAGE	700	// Допустимое значение разницы для ячейки (Вольт)
 // Массив для накапливания ошибок по ячейкам 1 - 16
 uint32_t diff_fault_counter[16] = {0};
+
+// Массив для накапливания ошибок по разнице 1 - 16
+uint32_t diff_min_max_counter = 0;
+
 
 // Если требуется проверка на максимальное напряжение в любой из ячеек
 #define CHECK_MAX_VOLTAGE			// Разрешает программный блок проверки
@@ -46,6 +50,15 @@ void Signal_and_Get_Stuck(uint8_t N)
 			HAL_Delay(150);
 			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
 			HAL_Delay(150);
+		}
+	}
+	if(N == 30)
+	{
+		while(1){
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;
+			HAL_Delay(500);
+			TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16;
+			HAL_Delay(500);
 		}
 	}
 	while(1){
@@ -133,7 +146,7 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 	if(sort_cells[15].Udc > MAX_VOLTAGE)
 	{
 		max_fault_counter++;
-		if(max_fault_counter > 2)
+		if(max_fault_counter > MAXIMUM_NUMBER_OF_ERRORS)
 		{
 			Signal_and_Get_Stuck(20);
 		}
@@ -141,5 +154,35 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 		max_fault_counter = 0;
 	}
 #endif
+}
 
+void Overload_based_on_max_checks(CellState_t* sort_cells)
+{
+	// Напряжение на N-ой ячейке в "попугаях"
+	uint8_t U_Cell_max = sort_cells[15].Udc;
+	uint8_t U_Cell_min = sort_cells[0].Udc;
+
+	if((U_Cell_max - U_Cell_min) > Max_Voltage_diff)
+	{
+		diff_min_max_counter++;
+		if(diff_min_max_counter > MAXIMUM_NUMBER_OF_ERRORS)
+		{	// Программа включает HALT и зависает с ошибкой
+			Signal_and_Get_Stuck(30);
+		}
+	}else{
+		// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
+		diff_min_max_counter = 0;
+	}
+#if defined(CHECK_MAX_VOLTAGE)
+	if(U_Cell_max > Max_Voltage)
+	{
+		max_fault_counter++;
+		if(max_fault_counter > MAXIMUM_NUMBER_OF_ERRORS)
+		{
+			Signal_and_Get_Stuck(20);
+		}
+	}else{
+		max_fault_counter = 0;
+	}
+#endif
 }
