@@ -9,12 +9,105 @@
 #include <stdio.h>
 #include "UART_service.h"
 
-// Размер буфера FIFO (обязательно степень двойки: 256, 512, 1024)
-#define TX_FIFO_SIZE  2048
 
-static char tx_fifo[TX_FIFO_SIZE];
-static volatile uint32_t fifo_head = 0;
-static volatile uint32_t fifo_tail = 0;
+//------------------------ 18.12.26 ---------------------------
+/* Флаг готовности аппаратного TXFIFO: 1 = свободен, 0 = идёт передача */
+static volatile uint8_t tx_fifo_ready = 1U;
+
+/* Буфер текущего полупакета */
+static LogHalfPacket_t tx_pkt;
+
+/* Быстрый программный CRC-8 (полином 0x07, не конфликтует с аппаратным CRC для SPI) */
+static uint8_t Calc_CRC8(const uint8_t *data, uint8_t len)
+{
+    uint8_t crc = 0x00U;
+    for (uint8_t i = 0U; i < len; i++)
+    {
+        crc ^= data[i];
+        for (uint8_t bit = 0U; bit < 8U; bit++)
+        {
+            if ((crc & 0x80U) != 0U)
+            {
+                crc = (uint8_t)((crc << 1U) ^ 0x07U);
+            }
+            else
+            {
+                crc <<= 1U;
+            }
+        }
+    }
+    return crc;
+}
+
+void Log_Init(void)
+{
+    /* Убеждаемся, что прерывание пустого FIFO выключено до начала первой передачи */
+    USART3->CR1 &= ~USART_CR1_TXFEIE;
+    tx_fifo_ready = 1U;
+}
+
+uint8_t Log_IsTxReady(void)
+{
+    return tx_fifo_ready;
+}
+
+uint8_t Log_SendHalfPacket(uint8_t half_idx, uint8_t frame_cnt, const uint8_t *volt_8bytes)
+{
+    /* 1. Проверяем, что предыдущий пакет уже покинул TXFIFO */
+    if ((tx_fifo_ready == 0U) || ((USART3->ISR & USART_ISR_TXFE) == 0U))
+    {
+        return 0U;
+    }
+
+    /* 2. Формируем пакет в памяти */
+    tx_pkt.header = 0xFFU;
+    tx_pkt.meta = (uint8_t)(((half_idx & 0x01U) << 7U) | (frame_cnt & 0x7FU));
+
+    for (uint8_t i = 0U; i < 8U; i++)
+    {
+        tx_pkt.voltage[i] = volt_8bytes[i];
+    }
+
+    /* Считаем CRC-8 по 9 байтам (meta + 8 байт напряжений) */
+    tx_pkt.crc8 = Calc_CRC8(&tx_pkt.meta, 9U);
+
+    /* 3. Защита от прерываний (Race Condition) перед загрузкой в FIFO:
+          сначала сбрасываем флаг готовности, затем пишем в TDR, и только потом разрешаем IRQ */
+    tx_fifo_ready = 0U;
+
+    const uint8_t *raw = (const uint8_t *)&tx_pkt;
+    for (uint8_t i = 0U; i < sizeof(LogHalfPacket_t); i++)
+    {
+        USART3->TDR = raw[i];
+    }
+
+    /* 4. Разрешаем прерывание TXFEIE (сработает строго когда все 11 байт уйдут из FIFO) */
+    USART3->CR1 |= USART_CR1_TXFEIE;
+
+    return 1U;
+}
+
+/* Единственный обработчик прерывания USART3 (в stm32h7xx_it.c не дублировать!) */
+void USART3_IRQHandler(void)
+{
+    uint32_t isr = USART3->ISR;
+    uint32_t cr1 = USART3->CR1;
+
+    /* Проверяем флаг опустошения TXFIFO (TXFE) и разрешение его прерывания (TXFEIE) */
+    if (((isr & USART_ISR_TXFE) != 0U) && ((cr1 & USART_CR1_TXFEIE) != 0U))
+    {
+        /* Отключаем прерывание TXFEIE, так как TXFE остаётся в '1' до следующей записи в TDR */
+        USART3->CR1 &= ~USART_CR1_TXFEIE;
+
+        /* Сигнализируем в main(), что FIFO пуст и можно грузить следующий полупакет */
+        tx_fifo_ready = 1U;
+    }
+}
+
+
+//---------------------------- 18.12.26 ------------------------
+
+
 
 //void M7_Log_Channel_Data(uint32_t channel, CellState_t cell)
 //{
@@ -44,27 +137,10 @@ static volatile uint32_t fifo_tail = 0;
 //    USART3->CR1 |= USART_CR1_TXEIE_TXFNFIE;
 //}
 
-#define BATCH_SIZE 16
+// #define BATCH_SIZE 16
 // Внешний или глобальный массив, откуда функция берет актуальные 16 пар данных
 //extern CellState_t cell_array[BATCH_SIZE];
 
-// Быстрая вспомогательная функция для перевода uint8_t в строку без snprintf
-// Возвращает количество записанных символов
-static inline int fast_itoa(char *dst, uint8_t val) {
-    if (val >= 100) {
-        dst[0] = '0' + (val / 100);
-        dst[1] = '0' + ((val / 10) % 10);
-        dst[2] = '0' + (val % 10);
-        return 3;
-    } else if (val >= 10) {
-        dst[0] = '0' + (val / 10);
-        dst[1] = '0' + (val % 10);
-        return 2;
-    } else {
-        dst[0] = '0' + val;
-        return 1;
-    }
-}
 
 //void Logout_Channels_Data(volatile CellState_t* cell_array)
 //{
@@ -109,37 +185,3 @@ static inline int fast_itoa(char *dst, uint8_t val) {
 //	    USART3->CR1 |= USART_CR1_TXEIE_TXFNFIE;
 //}
 
-void USART3_IRQHandler(void)
-{
-    uint32_t isr = USART3->ISR;
-    uint32_t cr1 = USART3->CR1;
-
-    // 1. Проверяем, готов ли регистр передатчика принять байт (Флаг TXE / TXFNF)
-    if ((isr & USART_ISR_TXE_TXFNF) && (cr1 & USART_CR1_TXEIE_TXFNFIE))
-    {
-        if (fifo_head != fifo_tail)
-        {
-            // Берем байт из FIFO и кидаем напрямую в регистр данных USART3
-            USART3->TDR = tx_fifo[fifo_tail];
-            fifo_tail = (fifo_tail + 1) & (TX_FIFO_SIZE - 1);
-        }
-        else
-        {
-            // Буфер FIFO полностью пуст.
-            // Выключаем прерывание TXE, чтобы процессор не зациклился в ISR.
-            // Включаем прерывание TC (Transfer Complete), чтобы поймать момент ухода последнего бита.
-            USART3->CR1 &= ~USART_CR1_TXEIE_TXFNFIE;
-            USART3->CR1 |= USART_CR1_TCIE;
-        }
-    }
-
-    // 2. Прерывание полного окончания физической передачи кадра (Линия освободилась)
-    if ((isr & USART_ISR_TC) && (cr1 & USART_CR1_TCIE))
-    {
-        USART3->ICR = USART_ICR_TCCF;   // Сбрасываем флаг TC в железе
-        USART3->CR1 &= ~USART_CR1_TCIE;  // Выключаем прерывание TC
-
-        // Магия RS-485: В этот момент аппаратный сигнал DE на ножке PB14
-        // автоматически упадет в ноль силами самого кристалла USART3!
-    }
-}

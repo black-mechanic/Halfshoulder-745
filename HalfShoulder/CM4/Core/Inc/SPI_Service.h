@@ -10,6 +10,7 @@
 
 #include "shared_mem.h"
 
+
 typedef struct {
     CellState_t cells[16]; // Данные 16-ти ячеек (16 * 4 = 64 байта)
     uint8_t res1;          // Резервный байт 1
@@ -18,14 +19,15 @@ typedef struct {
     uint8_t packet_crc;    // Байт для аппаратного CRC-8 (68-й байт пакета)
 } Packet_t;
 
+extern volatile uint8_t write_idx;      // Индекс буфера, в который сейчас пишет M4
+extern volatile uint8_t ready_idx;      // Индекс буфера, готового к отправке
+extern volatile uint8_t has_ready_data; // 1 = подготовлен свежий пакет, ждет освобождения SPI
+extern volatile uint8_t spi_busy;       // 1 = SPI сейчас ведет передачу
+
+extern void Init_Buffers_M4(void);
+extern void Start_SPI2_Packet_Transmission(void);
 extern void Collect_Shared_Data_M4(void);
-extern void Start_SPI2_TX_Interrupt(void);
-extern void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi);
-extern void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi);
 
-//extern void Update_TX_Packet_Data(void);
-//extern void M4_SPI2_Master_Send_Packet(void);
-//void Send_SPI_Packet(void);
-
+__attribute__((section(".RamFunc"), noinline)) void M4_Sort_FastCells(CellState_t* cell_array);
 
 #endif /* INC_SPI_SERVICE_H_ */

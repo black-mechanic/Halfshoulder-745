@@ -17,7 +17,7 @@
 typedef struct __attribute__((packed, aligned(4))) {
     uint8_t Indx;
     uint8_t Udc;
-    uint8_t AI_1;
+    uint8_t State;
     uint8_t Temp;
 } CellState_t;
 
@@ -26,8 +26,7 @@ typedef struct {
     CellState_t channels[16];
 } SharedMemory_t;
 
-// Объявляем внешнюю переменную, привязанную к секции линкера
-//extern volatile SharedMemory_t shared_data __attribute__((section(".SHARE_SRAM4"), aligned(4)));
+
 // Базовый физический адрес SRAM4 в STM32H7
 #define SHARED_RAM_ADDR   0x38000000
 

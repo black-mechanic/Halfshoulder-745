@@ -125,12 +125,6 @@ void Process_Single_Channel_DMA_16(uint8_t ch, uint8_t local_ch)
 		// Быстрое освобождение: пишем наш Core ID (для M7 это всегда 3) и Process ID (0)
 		HSEM->R[ch] = (3U << HSEM_R_COREID_Pos);
 	}
-//    if (HAL_HSEM_Take(ch, 0) == HAL_OK)
-//    {
-//        *(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
-//        __DSB();
-//        HAL_HSEM_Release(ch, 0);
-//    }
     else
     {
         Overrun_M7_counters[ch]++;
@@ -173,7 +167,8 @@ void Process_Single_Channel_DMA_32(uint8_t ch, uint8_t local_ch)
 
     if ((pause_idx + 24) > DMA_RAW_BUF_SIZE){ return; }
 
-    // 3. Декодируем 12 импульсов в 4 байта
+    // Декодируем 12 импульсов в 4 байта
+    // 1-й байт это номер канала. 2-й Udc, 3-й Статус аварии, 4-й температура
     uint8_t decoded_bytes[4] = {0, 0, 0, 0};
     decoded_bytes[0] = ch;
     uint32_t R_edge = ch_raw_data[pause_idx];
@@ -221,66 +216,9 @@ void Process_Single_Channel_DMA_32(uint8_t ch, uint8_t local_ch)
 		// Быстрое освобождение: пишем наш Core ID (для M7 это всегда 3) и Process ID (0)
 		HSEM->R[ch] = (3U << HSEM_R_COREID_Pos);
 	}
-//    if (HAL_HSEM_Take(ch, 0) == HAL_OK)
-//    {
-//        *(volatile uint32_t*)&shared_data.channels[ch] = *(uint32_t*)&decoded_bytes;
-//        __DSB();
-//        HAL_HSEM_Release(ch, 0);
-//    }
     else
     {
     	Overrun_M7_counters[ch]++;
     }
 }
-#pragma GCC pop_options
-
-
-// 1. Сохраняем текущие настройки компилятора
-#pragma GCC push_options
-#pragma GCC optimize ("O2")
-
-#define FAST_SWAP(A, B) do { \
-    int32_t is_greater = (int32_t)(B - A); \
-    uint32_t mask = (uint32_t)(is_greater >> 31); \
-    uint32_t diff = (A ^ B) & mask; \
-    A ^= diff; \
-    B ^= diff; \
-} while(0)
-
-__attribute__((section(".RamFunc"), noinline))
-void M7_Sort_FastCells(CellState_t* cell_array)
-{
-    uint32_t* r = (uint32_t*)cell_array;
-
-// Загрузка 16 структур в регистры процессора
-	uint32_t c0  = r[0];  uint32_t c1  = r[1];  uint32_t c2  = r[2];  uint32_t c3  = r[3];
-	uint32_t c4  = r[4];  uint32_t c5  = r[5];  uint32_t c6  = r[6];  uint32_t c7  = r[7];
-	uint32_t c8  = r[8];  uint32_t c9  = r[9];  uint32_t c10 = r[10]; uint32_t c11 = r[11];
-	uint32_t c12 = r[12]; uint32_t c13 = r[13]; uint32_t c14 = r[14]; uint32_t c15 = r[15];
-
-    // --- ПОЛНЫЙ ЭТАЛОННЫЙ ГРАФ БЭТЧЕРА (63 ОПЕРАЦИИ) ---
-    FAST_SWAP(c0, c1);   FAST_SWAP(c2, c3);   FAST_SWAP(c0, c2);   FAST_SWAP(c1, c3);
-    FAST_SWAP(c1, c2);   FAST_SWAP(c4, c5);   FAST_SWAP(c6, c7);   FAST_SWAP(c4, c6);
-    FAST_SWAP(c5, c7);   FAST_SWAP(c5, c6);   FAST_SWAP(c0, c4);   FAST_SWAP(c2, c6);
-    FAST_SWAP(c2, c4);   FAST_SWAP(c1, c5);   FAST_SWAP(c3, c7);   FAST_SWAP(c3, c5);
-    FAST_SWAP(c1, c2);   FAST_SWAP(c3, c4);   FAST_SWAP(c5, c6);   FAST_SWAP(c8, c9);
-    FAST_SWAP(c10, c11); FAST_SWAP(c8, c10);  FAST_SWAP(c9, c11);  FAST_SWAP(c9, c10);
-    FAST_SWAP(c12, c13); FAST_SWAP(c14, c15); FAST_SWAP(c12, c14); FAST_SWAP(c13, c15);
-    FAST_SWAP(c13, c14); FAST_SWAP(c8, c12);  FAST_SWAP(c10, c14); FAST_SWAP(c10, c12);
-    FAST_SWAP(c9, c13);  FAST_SWAP(c11, c15); FAST_SWAP(c11, c13); FAST_SWAP(c9, c10);
-    FAST_SWAP(c11, c12); FAST_SWAP(c13, c14); FAST_SWAP(c0, c8);   FAST_SWAP(c4, c12);
-    FAST_SWAP(c4, c8);   FAST_SWAP(c2, c10);  FAST_SWAP(c6, c14);  FAST_SWAP(c6, c10);
-    FAST_SWAP(c2, c4);   FAST_SWAP(c6, c8);   FAST_SWAP(c10, c12); FAST_SWAP(c1, c9);
-    FAST_SWAP(c5, c13);  FAST_SWAP(c5, c9);   FAST_SWAP(c3, c11);  FAST_SWAP(c7, c15);
-    FAST_SWAP(c7, c11);  FAST_SWAP(c3, c5);   FAST_SWAP(c7, c9);   FAST_SWAP(c11, c13);
-    FAST_SWAP(c1, c2);   FAST_SWAP(c3, c4);   FAST_SWAP(c5, c6);   FAST_SWAP(c7, c8);
-    FAST_SWAP(c9, c10);  FAST_SWAP(c11, c12); FAST_SWAP(c13, c14);
-
-// Выгрузка полностью отсортированных результатов обратно в RAM
-	r[0]  = c0;  r[1]  = c1;  r[2]  = c2;  r[3]  = c3;
-	r[4]  = c4;  r[5]  = c5;  r[6]  = c6;  r[7]  = c7;
-	r[8]  = c8;  r[9]  = c9;  r[10] = c10; r[11] = c11;
-	r[12] = c12; r[13] = c13; r[14] = c14; r[15] = c15;
-}
-#undef FAST_SWAP
 #pragma GCC pop_options

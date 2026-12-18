@@ -13,7 +13,7 @@
 
 // Проверка на выбросы больше нормы
 #define MAXIMUM_NUMBER_OF_ERRORS	5
-#define MAX_DIFF_VOLTAGE	700	// Допустимое значение разницы для ячейки (Вольт)
+#define MAX_DIFF_VOLTAGE	345	// Допустимое значение разницы для ячейки (Вольт)
 // Массив для накапливания ошибок по ячейкам 1 - 16
 uint32_t diff_fault_counter[16] = {0};
 
@@ -24,7 +24,7 @@ uint32_t diff_min_max_counter = 0;
 // Если требуется проверка на максимальное напряжение в любой из ячеек
 #define CHECK_MAX_VOLTAGE			// Разрешает программный блок проверки
 #if defined(CHECK_MAX_VOLTAGE)
-#define MAX_VOLTAGE			800	// Максимально допустимое напряжение в вольтах
+#define MAX_VOLTAGE			750	// Максимально допустимое напряжение в вольтах
 const uint8_t Max_Voltage = (uint8_t)(MAX_VOLTAGE / VOLTAGE_SCALE);
 uint32_t max_fault_counter = 0;
 #endif
@@ -42,7 +42,7 @@ void Signal_and_Get_Stuck(uint8_t N)
 {
 	//Погасить пин что означает сигнал "Авария"
 	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_RESET);
-
+	return;
 	if(N == 20)
 	{
 		while(1){
@@ -91,6 +91,10 @@ uint8_t Get_Criteria_Voltage(CellState_t* sort_cells)
 
 void Init_Overload_protection(void)
 {
+	// Порты отвечающие за выдачу сигнала HALT
+	// Они уже в настройке подтянуты к "1", но ставим их дополнительно.
+	HAL_GPIO_WritePin(Rx_CLK_GPIO_Port, Rx_CLK_Pin, GPIO_PIN_SET);
+	HAL_GPIO_WritePin(En_RxCLK_GPIO_Port, En_RxCLK_Pin, GPIO_PIN_SET);
 	for(uint32_t i = 0; i < 16; i++)
 	{
 		diff_fault_counter[i] = 0;
@@ -156,6 +160,12 @@ void Overload_based_on_cell_checks(CellState_t* sort_cells)
 #endif
 }
 
+#define CELLS_COUNT    16
+#define EXPECTED_STATE 0x80UL
+// Ожидаемое аварийное значение State в 3-м байте 32-битного слова (little-endian)
+#define STATE_ERROR_MASK 0x007F0000UL
+#define EXPECTED_WORD  (EXPECTED_STATE << 16)
+
 void Overload_based_on_max_checks(CellState_t* sort_cells)
 {
 	// Напряжение на N-ой ячейке в "попугаях"
@@ -173,7 +183,7 @@ void Overload_based_on_max_checks(CellState_t* sort_cells)
 		// Ошибка не подтвердилась. Сбрасываем счётчик ошибок.
 		diff_min_max_counter = 0;
 	}
-#if defined(CHECK_MAX_VOLTAGE)
+
 	if(U_Cell_max > Max_Voltage)
 	{
 		max_fault_counter++;
@@ -184,5 +194,26 @@ void Overload_based_on_max_checks(CellState_t* sort_cells)
 	}else{
 		max_fault_counter = 0;
 	}
-#endif
+	// Здесь идёт проверка на сбойную ячейку != 0x80
+	// Читаем структуру как единое 32-битное слово (благодаря aligned(4))
+	const uint32_t* p_word = (const uint32_t*)sort_cells;
+	uint8_t fault_cell_indx = 0xFF; // 0xFF = ошибок нет (если номера ячеек 0..15)
+
+	for (uint32_t i = 0; i < CELLS_COUNT; i++)
+	{
+		// Маска отбросит Indx, Udc и Temp за одну инструкцию AND.
+		if (p_word[i] & STATE_ERROR_MASK)
+		{
+			// Младший байт (0xFF) в little-endian — это поле Indx
+			fault_cell_indx = (uint8_t)(p_word[i] & 0xFFUL);
+			break;
+		}
+	}
+
+	if (fault_cell_indx != 0xFF)
+	{
+		// В fault_cell_indx лежит номер сбойной ячейки (поле Indx)
+		Signal_and_Get_Stuck(fault_cell_indx);
+	}
+
 }

@@ -41,8 +41,7 @@ extern "C" {
 
 /* Exported constants --------------------------------------------------------*/
 /* USER CODE BEGIN EC */
-#define SPI_PACKET_SIZE   64  // 16 каналов * 4 байта
-extern uint8_t spi_tx_buffer[SPI_PACKET_SIZE];
+
 /* USER CODE END EC */
 
 /* Exported macro ------------------------------------------------------------*/
@@ -60,8 +59,16 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define Rx_CLK_Pin GPIO_PIN_9
 #define Rx_CLK_GPIO_Port GPIOE
+#define USART3_DE_Pin GPIO_PIN_14
+#define USART3_DE_GPIO_Port GPIOB
+#define USART3_TX_Pin GPIO_PIN_8
+#define USART3_TX_GPIO_Port GPIOD
+#define USART3_RX_Pin GPIO_PIN_9
+#define USART3_RX_GPIO_Port GPIOD
 #define En_RxCLK_Pin GPIO_PIN_10
 #define En_RxCLK_GPIO_Port GPIOD
+#define HALT_ALARM_Pin GPIO_PIN_15
+#define HALT_ALARM_GPIO_Port GPIOG
 #define TLed_Green_Pin GPIO_PIN_6
 #define TLed_Green_GPIO_Port GPIOB
 #define TBt_0_Pin GPIO_PIN_7

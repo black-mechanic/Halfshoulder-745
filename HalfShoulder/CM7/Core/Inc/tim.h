@@ -43,7 +43,7 @@ extern TIM_HandleTypeDef htim5;
 extern TIM_HandleTypeDef htim8;
 
 /* USER CODE BEGIN Private defines */
-
+#define	TIM_MEASURE_PRESC	1	// Делитель для измерительных таймеров. Делит на 2 тактовую частоту.
 /* USER CODE END Private defines */
 
 void MX_TIM2_Init(void);

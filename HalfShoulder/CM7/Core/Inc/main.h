@@ -57,6 +57,7 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define TIM_Measure_Presc TIM_MEASURE_PRESC
 #define RXFB_C8_Pin GPIO_PIN_3
 #define RXFB_C8_GPIO_Port GPIOA
 #define RXFB_C7_Pin GPIO_PIN_10
