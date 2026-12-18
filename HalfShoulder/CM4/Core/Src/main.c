@@ -60,7 +60,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+uint32_t is_time_to_send_log = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -131,7 +131,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_SPI2_Init();
-  //MX_USART3_UART_Init();
+  MX_USART3_UART_Init();
   MX_CRC_Init();
 
   /* Initialize interrupts */
@@ -140,16 +140,19 @@ int main(void)
   Init_Overload_protection();
   Init_Buffers_M4();
   HAL_Delay(500);
+
+  // Это только для версии с ручным тестом ячеек
+  UART_Log_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-// Коллекция функций работы с сигнальным пином. Чтобы не забыть.
-//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16; // Выкл, но LED ON
-//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin; // Вкл, но LED OFF
-//TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	// Toggle
-
+  // Коллекция функций работы с сигнальным пином. Чтобы не забыть.
+  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin << 16; // Выкл, но LED ON
+  //TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin; // Вкл, но LED OFF
+  //TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	// Toggle
+  has_ready_data = 0;
   while (1)
   {
 	  // =========================================================================
@@ -160,9 +163,54 @@ int main(void)
 	  // =========================================================================
 	  // ОТПРАВКА ГОТОВОГО ПАКЕТА (если прошлый SPI-обмен только что завершился)
 	  // =========================================================================
-	  Start_SPI2_Packet_Transmission();
-	  TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	// 50uS на круг
+	  // В тестовой версии SPI отключен. Не нужно передавать эти данные N6.
+	  //Start_SPI2_Packet_Transmission();
+	  // Отправляем данные в UART каждый N-й цикл
+	  is_time_to_send_log++;
 
+	  if(is_time_to_send_log == 80)	// 60
+	  {
+		  TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	//
+		  is_time_to_send_log = 0;
+		  switch (tx_state)
+		  {
+		  case TX_IDLE:
+			  /* Проверяем: пора отправлять новый кадр (раз в 1-2 мс) И FIFO свободен */
+			  if (UART_Log_IsTxReady())
+			  {
+				  /* Копируем актуальные 16 байт напряжений в два буфера по 8 байт */
+				  Update_Voltages(voltages_part1, voltages_part2);
+
+				  /* Отправляем 1-й полупакет (half_idx = 0) */
+				  if (UART_Log_SendHalfPacket(0U, frame_counter, voltages_part1))
+				  {
+					  tx_state = TX_WAIT_SECOND;
+				  }
+			  }
+			  break;
+
+		  case TX_WAIT_SECOND:
+			  /* Как только 1-й полупакет ушёл из FIFO (Log_IsTxReady() == 1), грузим 2-й */
+			  if (UART_Log_IsTxReady())
+			  {
+				  /* Отправляем 2-й полупакет (half_idx = 1) с тем же номером кадра */
+				  if (UART_Log_SendHalfPacket(1U, frame_counter, voltages_part2))
+				  {
+					  /* Увеличиваем счётчик кадров строго в диапазоне 0..126 (0x00..0x7E) */
+					  frame_counter++;
+					  if (frame_counter > 126U)
+					  {
+						  frame_counter = 0U;
+					  }
+
+					  tx_state = TX_IDLE;
+				  }
+			  }
+			  break;
+		  }
+
+	  }
+	  //TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	// 50uS на круг
   }
 
     /* USER CODE END WHILE */
@@ -209,8 +257,8 @@ static void MX_NVIC_Init(void)
   HAL_NVIC_SetPriority(SPI2_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(SPI2_IRQn);
   /* EXTI15_10_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 2, 0);
-  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+//  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 2, 0);
+//  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
   /* USART3_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(USART3_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(USART3_IRQn);

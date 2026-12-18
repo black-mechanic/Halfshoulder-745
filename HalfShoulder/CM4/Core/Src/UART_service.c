@@ -7,15 +7,27 @@
 
 #include "main.h"
 #include <stdio.h>
+#include <string.h>
 #include "UART_service.h"
+#include "SPI_Service.h"
 
 
 //------------------------ 18.12.26 ---------------------------
+TxState_t tx_state = TX_IDLE;
+uint8_t frame_counter = 0U; // Счётчик кадров: 0..126
+
+//__attribute__((aligned(4)))
+uint8_t voltages_part1[8] = {0}; // Первые 8 напряжений
+//__attribute__((aligned(4)))
+uint8_t voltages_part2[8] = {0}; // Вторые 8 напряжений
+
 /* Флаг готовности аппаратного TXFIFO: 1 = свободен, 0 = идёт передача */
-static volatile uint8_t tx_fifo_ready = 1U;
+volatile uint8_t tx_fifo_ready = 1U;
 
 /* Буфер текущего полупакета */
 static LogHalfPacket_t tx_pkt;
+
+
 
 /* Быстрый программный CRC-8 (полином 0x07, не конфликтует с аппаратным CRC для SPI) */
 static uint8_t Calc_CRC8(const uint8_t *data, uint8_t len)
@@ -39,19 +51,78 @@ static uint8_t Calc_CRC8(const uint8_t *data, uint8_t len)
     return crc;
 }
 
-void Log_Init(void)
+void UART_Log_Init(void)
 {
     /* Убеждаемся, что прерывание пустого FIFO выключено до начала первой передачи */
     USART3->CR1 &= ~USART_CR1_TXFEIE;
     tx_fifo_ready = 1U;
 }
 
-uint8_t Log_IsTxReady(void)
+uint8_t UART_Log_IsTxReady(void)
 {
     return tx_fifo_ready;
 }
 
-uint8_t Log_SendHalfPacket(uint8_t half_idx, uint8_t frame_cnt, const uint8_t *volt_8bytes)
+void Update_Voltages(uint8_t *voltages_part1, uint8_t *voltages_part2)
+{
+	voltages_part1[0] = (uint8_t)50;
+	voltages_part1[1] = (uint8_t)100;
+	voltages_part1[2] = (uint8_t)150;
+//    // Читаем из ГОТОВОГО буфера (ready_idx), а не из рабочего (write_idx)!
+//    const CellState_t *cells = tx_buffers[ready_idx].cells;
+//    uint32_t w0, w1, c0, c1, c2, c3;
+//
+//    // --- Первые 8 напряжений (индексы 0..7) ---
+//    memcpy(&c0, &cells[0], 4);
+//    memcpy(&c1, &cells[1], 4);
+//    memcpy(&c2, &cells[2], 4);
+//    memcpy(&c3, &cells[3], 4);
+//
+//    w0 = ((c0 >> 8) & 0x000000FFU) |
+//         ((c1)      & 0x0000FF00U) |
+//         ((c2 << 8) & 0x00FF0000U) |
+//         ((c3 << 16)& 0xFF000000U);
+//
+//    memcpy(&c0, &cells[4], 4);
+//    memcpy(&c1, &cells[5], 4);
+//    memcpy(&c2, &cells[6], 4);
+//    memcpy(&c3, &cells[7], 4);
+//
+//    w1 = ((c0 >> 8) & 0x000000FFU) |
+//         ((c1)      & 0x0000FF00U) |
+//         ((c2 << 8) & 0x00FF0000U) |
+//         ((c3 << 16)& 0xFF000000U);
+//
+//    memcpy(&voltages_part1[0], &w0, 4);
+//    memcpy(&voltages_part1[4], &w1, 4);
+//
+//    // --- Вторые 8 напряжений (индексы 8..15) ---
+//    memcpy(&c0, &cells[8], 4);
+//    memcpy(&c1, &cells[9], 4);
+//    memcpy(&c2, &cells[10], 4);
+//    memcpy(&c3, &cells[11], 4);
+//
+//    w0 = ((c0 >> 8) & 0x000000FFU) |
+//         ((c1)      & 0x0000FF00U) |
+//         ((c2 << 8) & 0x00FF0000U) |
+//         ((c3 << 16)& 0xFF000000U);
+//
+//    memcpy(&c0, &cells[12], 4);
+//    memcpy(&c1, &cells[13], 4);
+//    memcpy(&c2, &cells[14], 4);
+//    memcpy(&c3, &cells[15], 4);
+//
+//    w1 = ((c0 >> 8) & 0x000000FFU) |
+//         ((c1)      & 0x0000FF00U) |
+//         ((c2 << 8) & 0x00FF0000U) |
+//         ((c3 << 16)& 0xFF000000U);
+//
+//    memcpy(&voltages_part2[0], &w0, 4);
+//    memcpy(&voltages_part2[4], &w1, 4);
+}
+
+
+uint8_t UART_Log_SendHalfPacket(uint8_t half_idx, uint8_t frame_cnt, const uint8_t *volt_8bytes)
 {
     /* 1. Проверяем, что предыдущий пакет уже покинул TXFIFO */
     if ((tx_fifo_ready == 0U) || ((USART3->ISR & USART_ISR_TXFE) == 0U))

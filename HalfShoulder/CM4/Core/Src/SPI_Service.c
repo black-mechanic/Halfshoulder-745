@@ -114,7 +114,7 @@ void Collect_Shared_Data_M4(void)
 		// Переключаем индексы: текущий буфер готов к отправке, M4 переходит на второй
 		ready_idx = cur;
 		write_idx = cur ^ 1;
-		has_ready_data = 1;
+		//has_ready_data = 1;
 		//TLed_Green_GPIO_Port->BSRR = (uint32_t)TLed_Green_Pin;	// Занимает 44uS. Период 50uS.
 	}
 }
