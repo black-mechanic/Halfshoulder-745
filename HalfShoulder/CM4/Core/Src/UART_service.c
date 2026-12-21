@@ -65,11 +65,24 @@ uint8_t UART_Log_IsTxReady(void)
 
 void Update_Voltages(uint8_t *voltages_part1, uint8_t *voltages_part2)
 {
-	voltages_part1[0] = (uint8_t)50;
-	voltages_part1[1] = (uint8_t)100;
-	voltages_part1[2] = (uint8_t)150;
-//    // Читаем из ГОТОВОГО буфера (ready_idx), а не из рабочего (write_idx)!
-//    const CellState_t *cells = tx_buffers[ready_idx].cells;
+	voltages_part1[0] = tx_buffers[ready_idx].cells[8].Udc;		//ОК 1 порт
+	voltages_part1[1] = tx_buffers[ready_idx].cells[9].Udc;		//ОК 2 порт
+	voltages_part1[2] = tx_buffers[ready_idx].cells[13].Udc;	//ОК 3 порта
+	voltages_part1[3] = tx_buffers[ready_idx].cells[10].Udc;	//ОК 4 порт
+	voltages_part1[4] = tx_buffers[ready_idx].cells[11].Udc;	//ОК 5 порт
+	voltages_part1[5] = tx_buffers[ready_idx].cells[12].Udc;	//ОК 6 порт
+	voltages_part1[6] = tx_buffers[ready_idx].cells[2].Udc;		//ОК 7 порт
+	voltages_part1[7] = tx_buffers[ready_idx].cells[3].Udc;		//ОК 8 порт
+
+	voltages_part2[0] = tx_buffers[ready_idx].cells[14].Udc;	//ОК 9 порт
+	voltages_part2[1] = tx_buffers[ready_idx].cells[4].Udc;		//ОК 10 порт
+	voltages_part2[2] = tx_buffers[ready_idx].cells[5].Udc;		//ОК 11 порт
+	voltages_part2[3] = tx_buffers[ready_idx].cells[6].Udc;		//ОК 12 порт
+	voltages_part2[4] = tx_buffers[ready_idx].cells[7].Udc;		//ОК 13 порт
+	voltages_part2[5] = tx_buffers[ready_idx].cells[1].Udc;
+	voltages_part2[6] = tx_buffers[ready_idx].cells[0].Udc;		//ОК 15 порт
+	voltages_part2[7] = tx_buffers[ready_idx].cells[15].Udc;	//ОК 16 порт
+	//    const CellState_t *cells = tx_buffers[ready_idx].cells;
 //    uint32_t w0, w1, c0, c1, c2, c3;
 //
 //    // --- Первые 8 напряжений (индексы 0..7) ---
@@ -120,6 +133,68 @@ void Update_Voltages(uint8_t *voltages_part1, uint8_t *voltages_part2)
 //    memcpy(&voltages_part2[0], &w0, 4);
 //    memcpy(&voltages_part2[4], &w1, 4);
 }
+
+//------------------------------
+// Соответствие: позиция в voltages (0..15) -> индекс в массиве cells (Indx - 1)
+// Например: для 0-й позиции нужен Indx=15 -> cells[14]
+// Для 8-й позиции (9-й по счету) нужен Indx=1 -> cells[0]
+static const uint8_t target_to_cell_idx[16] = {14, 13, 6, 7, 9, 10, 11, 12, 0,  1,  3, 4, 5, 2,  8,  15};
+//static const uint8_t target_to_cell_idx[16] = {15, 14, 7, 8, 10, 11, 12, 13, 1, 2, 4, 5, 6, 3, 9, 16};
+
+//void Update_Voltages(uint8_t *voltages_part1, uint8_t *voltages_part2)
+//{
+//    const CellState_t *cells = tx_buffers[ready_idx].cells;
+//    uint32_t w0, w1, c0, c1, c2, c3;
+//
+//    // --- Первые 8 напряжений (voltages_part1) ---
+//    memcpy(&c0, &cells[target_to_cell_idx[0]], 4);
+//    memcpy(&c1, &cells[target_to_cell_idx[1]], 4);
+//    memcpy(&c2, &cells[target_to_cell_idx[2]], 4);
+//    memcpy(&c3, &cells[target_to_cell_idx[3]], 4);
+//
+//    w0 = ((c0 >> 8)  & 0x000000FFU) |
+//         ((c1)       & 0x0000FF00U) |
+//         ((c2 << 8)  & 0x00FF0000U) |
+//         ((c3 << 16) & 0xFF000000U);
+//
+//    memcpy(&c0, &cells[target_to_cell_idx[4]], 4);
+//    memcpy(&c1, &cells[target_to_cell_idx[5]], 4);
+//    memcpy(&c2, &cells[target_to_cell_idx[6]], 4);
+//    memcpy(&c3, &cells[target_to_cell_idx[7]], 4);
+//
+//    w1 = ((c0 >> 8)  & 0x000000FFU) |
+//         ((c1)       & 0x0000FF00U) |
+//         ((c2 << 8)  & 0x00FF0000U) |
+//         ((c3 << 16) & 0xFF000000U);
+//
+//    memcpy(&voltages_part1[0], &w0, 4);
+//    memcpy(&voltages_part1[4], &w1, 4);
+//
+//    // --- Вторые 8 напряжений (voltages_part2) ---
+//    memcpy(&c0, &cells[target_to_cell_idx[8]],  4);
+//    memcpy(&c1, &cells[target_to_cell_idx[9]],  4);
+//    memcpy(&c2, &cells[target_to_cell_idx[10]], 4);
+//    memcpy(&c3, &cells[target_to_cell_idx[11]], 4);
+//
+//    w0 = ((c0 >> 8)  & 0x000000FFU) |
+//         ((c1)       & 0x0000FF00U) |
+//         ((c2 << 8)  & 0x00FF0000U) |
+//         ((c3 << 16) & 0xFF000000U);
+//
+//    memcpy(&c0, &cells[target_to_cell_idx[12]], 4);
+//    memcpy(&c1, &cells[target_to_cell_idx[13]], 4);
+//    memcpy(&c2, &cells[target_to_cell_idx[14]], 4);
+//    memcpy(&c3, &cells[target_to_cell_idx[15]], 4);
+//
+//    w1 = ((c0 >> 8)  & 0x000000FFU) |
+//         ((c1)       & 0x0000FF00U) |
+//         ((c2 << 8)  & 0x00FF0000U) |
+//         ((c3 << 16) & 0xFF000000U);
+//
+//    memcpy(&voltages_part2[0], &w0, 4);
+//    memcpy(&voltages_part2[4], &w1, 4);
+//}
+//------------------------------
 
 
 uint8_t UART_Log_SendHalfPacket(uint8_t half_idx, uint8_t frame_cnt, const uint8_t *volt_8bytes)

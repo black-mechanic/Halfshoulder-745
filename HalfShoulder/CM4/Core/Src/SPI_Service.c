@@ -100,11 +100,11 @@ void Collect_Shared_Data_M4(void)
 
 		// Сортировка графом Бэтчера
 		// Сортируем ячейки по возрастанию значений напряжениям
-		CellState_t* sort_cells = tx_buffers[cur].cells;
-		M4_Sort_FastCells(sort_cells);
+		//CellState_t* sort_cells = tx_buffers[cur].cells;
+		//M4_Sort_FastCells(sort_cells);
 
 		// Проверка на аварийные значения (при аварии зависает внутри, ниже не пойдет)
-		Overload_based_on_max_checks(sort_cells);
+		//Overload_based_on_max_checks(sort_cells);
 
 		// Программный расчет CRC-8 по 68 байтам пакета
 		tx_buffers[cur].packet_crc = 0; // Обнуляем для расчета

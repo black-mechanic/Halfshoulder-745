@@ -139,7 +139,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
   Init_Overload_protection();
   Init_Buffers_M4();
-  HAL_Delay(500);
+  HAL_Delay(1000);
 
   // Это только для версии с ручным тестом ячеек
   UART_Log_Init();
@@ -168,7 +168,7 @@ int main(void)
 	  // Отправляем данные в UART каждый N-й цикл
 	  is_time_to_send_log++;
 
-	  if(is_time_to_send_log == 80)	// 60
+	  if(is_time_to_send_log == 40)	// 60
 	  {
 		  TLed_Green_GPIO_Port->ODR ^= TLed_Green_Pin;	//
 		  is_time_to_send_log = 0;
